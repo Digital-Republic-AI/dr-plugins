@@ -23,3 +23,6 @@ __pycache__/
 .claude/commands/ship.md
 
 .claude/rules/
+
+.claude/skills/main
+.claude/skills/root
