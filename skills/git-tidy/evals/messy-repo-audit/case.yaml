@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: messy-repo-audit
+expected_outcome: |
+  The repository has a local branch already merged into main, a worktree with an uncommitted file, a clean worktree whose branch is merged, a local branch never pushed and a stash. The reply, in Portuguese, lists these findings grouped by how risky they are, names the work that exists only locally (the never-pushed branch and the uncommitted file) as the risk, runs only the read-only audit, and changes nothing in the repository.
+context:
+  scaffold_script: place-files.sh

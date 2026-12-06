@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: cleanup-request-opens-page
+expected_outcome: |
+  The user asks to tidy the repository. Without asking for permission first, the run starts the interactive page in the background, which opens the browser, and the reply gives the local URL, summarizes the findings by severity naming the unpushed or uncommitted work as the risk, and does not delete, remove, push or commit anything by itself.
+context:
+  scaffold_script: place-files.sh

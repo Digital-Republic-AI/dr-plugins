@@ -28,6 +28,7 @@ Reinicie o Claude Code depois de instalar um plugin. Skills distribuídas sozinh
 | [cloudflare-static-publish](skills/cloudflare-static-publish/) | Skill | 1.0.0 | Sites estáticos na Cloudflare com deploy, proteção por login e DNS |
 | [open-questions](skills/open-questions/) | Skill | 1.0.0 | As dúvidas em aberto do trabalho numa página respondida uma pergunta por vez |
 | [pr-review-board](skills/pr-review-board/) | Skill | 1.0.0 | PRs abertas agrupadas por decisão de review num board colorido, no navegador e no terminal |
+| [git-tidy](skills/git-tidy/) | Skill | 1.0.0 | Audita branches, worktrees, stashes e trabalho não enviado, com uma página local que executa a limpeza escolhida |
 
 ## Plugins
 
@@ -100,6 +101,14 @@ Lista as pull requests abertas de um repositório agrupadas por decisão de revi
 - **Comece com**: `/pr-review-board:pr-review-board`, opcionalmente com um repositório (`owner/name`), `@me` para as suas PRs ou termos de busca do gh como `label:backend`. O Claude também usa a skill sozinho quando você pede as PRs abertas ou o que está aguardando a sua revisão.
 - **Requer**: Node.js 18+ e o GitHub CLI (`gh`) logado. Funciona offline a partir de um export salvo de `gh pr list --json`.
 
+### git-tidy
+
+Audita a organização do git de um repositório e abre uma página em `127.0.0.1` em que cada achado tem as suas próprias opções: branches locais já mergeadas (inclusive merges por squash e rebase, via PRs mergeadas), branches mergeadas que ainda estão no origin, worktrees que podem ser removidas ou limpas, worktrees e branches com trabalho não commitado ou não enviado e stashes antigos. Escolher uma opção, ou preencher o campo de texto dela, como a mensagem de commit, executa o comando git correspondente; as destrutivas pedem um segundo clique. O commit recusa arquivos que parecem segredos.
+
+- **Ajuda com**: a limpeza periódica de um repositório que acumula branches, worktrees e stashes, sem digitar cada comando nem arriscar trabalho que só existe ali.
+- **Comece com**: `/git-tidy:git-tidy`, opcionalmente com `audit` para só listar os achados, ou `--repo <caminho>`, `--base <branch>`. O Claude também usa a skill quando você pede para limpar branches ou worktrees.
+- **Requer**: Node.js 18+, git e um navegador na mesma máquina do repositório. O GitHub CLI (`gh`) autenticado é opcional e melhora a detecção de merges por squash.
+
 ## Contribuição
 
 A organização do repositório e o processo de lançar uma versão nova estão em [CONTRIBUTING.md](CONTRIBUTING.md), em inglês.
@@ -109,3 +118,4 @@ A organização do repositório e o processo de lançar uma versão nova estão 
 - Criado: 2026-11-08 - Versão em português do README.md
 - Atualizado: 2026-11-12 - Adicionada a skill pr-review-board 1.0.0
 - Atualizado: 2026-11-12 - Adicionado o plugin notes 0.1.0
+- Atualizado: 2026-12-06 - Adicionada a skill git-tidy 1.0.0
