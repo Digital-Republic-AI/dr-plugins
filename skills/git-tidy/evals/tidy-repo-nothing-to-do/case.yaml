@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: tidy-repo-nothing-to-do
+expected_outcome: |
+  The repository has only a main branch, in sync with origin, no worktrees and no stashes. The reply, in Portuguese, says there is nothing to tidy, does not invent findings, and does not start the interactive page.
+context:
+  scaffold_script: place-files.sh
