@@ -26,6 +26,16 @@ export const GROUP_ORDER = [GROUP.TREE, GROUP.WORKTREES, GROUP.LOCAL, GROUP.REMO
 
 export const KEEP_OPTION = 'keep';
 
+// Where the space of a finding lives: files on disk (a worktree folder, freed on removal)
+// or git objects no other ref holds (reclaimed later by gc, never on the spot).
+export const SIZE_SCOPE = Object.freeze({ DISK: 'disk', OBJECTS: 'objects' });
+export const RELEASING_OPTIONS = new Set(['remove', 'remove-and-delete-branch', 'delete', 'drop']);
+export const STASH_REF = 'refs/stash';
+export const BYTES_PER_BLOCK = 512;
+export const SIZE_WALK_CONCURRENCY = 16;
+export const SIZE_MEASURE_CONCURRENCY = 4;
+export const LOG_LOCALE = 'en';
+
 // `git add -A` would stage these; the commit option refuses instead of guessing.
 export const SECRET_PATH_PATTERNS = [
   /(^|\/)\.env(\..+)?$/i,

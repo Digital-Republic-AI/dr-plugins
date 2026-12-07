@@ -226,8 +226,8 @@
     },
     {
       "name": "git-tidy",
-      "description": "Audits the git organization of a repository and opens a local page where each finding has its own buttons and text fields: local and remote branches already merged (squash merges included), worktrees to remove or prune, uncommitted or unpushed branches and worktrees, and old stashes. Choosing an option runs the matching git command, with an inline confirmation for destructive ones. Skill only.",
-      "version": "1.0.0",
+      "description": "Audits the git organization of a repository and opens a local page where each finding has its own buttons and text fields: local and remote branches already merged (squash merges included), worktrees to remove or prune, uncommitted or unpushed branches and worktrees, and old stashes. Choosing an option runs the matching git command, with an inline confirmation for destructive ones. Shows the space each item takes and how much each removal freed. Skill only.",
+      "version": "1.1.0",
       "author": {
         "name": "Thiago Montini",
         "email": "thiagomontini@gmail.com"

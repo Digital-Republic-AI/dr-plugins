@@ -4,7 +4,7 @@ English | [Português](README.pt-BR.md)
 
 Digital Republic's marketplace of Claude Code plugins and skills. Each entry covers one recurring part of software work, such as specifying a change, documenting an architecture, running parallel workers, publishing a site or collecting decisions. They install separately, so you only add what you use.
 
-> Last updated: 2026-11-12
+> Last updated: 2026-12-07
 
 ## Installation
 
@@ -28,7 +28,7 @@ Restart Claude Code after installing a plugin. Skills distributed on their own (
 | [cloudflare-static-publish](skills/cloudflare-static-publish/) | Skill | 1.0.0 | Static sites on Cloudflare with deploy, login protection and DNS |
 | [open-questions](skills/open-questions/) | Skill | 1.0.0 | Open questions of the current work as a page that people answer one at a time |
 | [pr-review-board](skills/pr-review-board/) | Skill | 1.0.0 | Open PRs grouped by review decision as a colored board, in the browser and in the terminal |
-| [git-tidy](skills/git-tidy/) | Skill | 1.0.0 | Audits branches, worktrees, stashes and unpushed work, with a local page that runs the cleanup you pick |
+| [git-tidy](skills/git-tidy/) | Skill | 1.1.0 | Audits branches, worktrees, stashes and unpushed work, with a local page that runs the cleanup you pick |
 
 ## Plugins
 
@@ -103,7 +103,7 @@ Lists the open pull requests of a repository grouped by review decision: not rev
 
 ### git-tidy
 
-Audits the git organization of a repository and opens a page on `127.0.0.1` where every finding has its own options: local branches already merged (squash and rebase merges included, through merged PRs), merged branches still on origin, worktrees that can be removed or pruned, worktrees and branches with uncommitted or unpushed work, and old stashes. Choosing an option, or filling its text field such as a commit message, runs the matching git command; destructive ones ask for a second click. Commits refuse files that look like secrets.
+Audits the git organization of a repository and opens a page on `127.0.0.1` where every finding has its own options: local branches already merged (squash and rebase merges included, through merged PRs), merged branches still on origin, worktrees that can be removed or pruned, worktrees and branches with uncommitted or unpushed work, and old stashes. Choosing an option, or filling its text field such as a commit message, runs the matching git command; destructive ones ask for a second click. Commits refuse files that look like secrets. Each item shows the space it takes (the folder of a worktree on disk, the git objects only a branch or a stash holds), and every removal reports how much disk space was freed and how much git reclaims later on garbage collection.
 
 - **Helps with**: periodic cleanup of a repository that accumulates branches, worktrees and stashes, without typing each command or risking work that exists nowhere else.
 - **Start with**: `/git-tidy:git-tidy`, optionally with `audit` to only print the findings, or `--repo <path>`, `--base <branch>`. Claude also uses the skill when you ask to clean up branches or worktrees.
@@ -131,3 +131,4 @@ How the repository is organized and how to release a new version is in [CONTRIBU
 - Updated: 2026-11-12 - Added the pr-review-board skill 1.0.0
 - Updated: 2026-11-12 - Added the notes plugin 0.1.0
 - Updated: 2026-12-06 - Added the git-tidy skill 1.0.0
+- Updated: 2026-12-07 - git-tidy updated to 1.1.0: space taken by each item and space freed by each removal

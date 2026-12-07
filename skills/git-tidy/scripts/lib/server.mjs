@@ -1,9 +1,19 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { LOOPBACK_HOST, MAX_BATCH_IDS, MAX_BODY_BYTES, TOKEN_BYTES } from './constants.mjs';
+import { LOG_LOCALE, LOOPBACK_HOST, MAX_BATCH_IDS, MAX_BODY_BYTES, TOKEN_BYTES } from './constants.mjs';
 import { audit } from './audit.mjs';
 import { executeBatch, executeOption } from './actions.mjs';
+import { formatBytes } from './format.mjs';
 import { renderPage } from './page.mjs';
+import { createSizeCache } from './sizes.mjs';
+
+// One line per action on stdout, so the session that started the server can add them up.
+function reportFreed(result) {
+  const { disk, objects } = result.freed;
+  if (disk) console.log(`git-tidy: freed ${formatBytes(disk, LOG_LOCALE)} on disk`);
+  if (objects) console.log(`git-tidy: ${formatBytes(objects, LOG_LOCALE)} of git objects left for gc to reclaim`);
+  return result;
+}
 
 const json = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -36,8 +46,10 @@ function sameToken(given, expected) {
 
 export function startServer({ repo, base, lang, port = 0 }) {
   const token = randomBytes(TOKEN_BYTES).toString('hex');
+  const sizes = createSizeCache();
   let queue = Promise.resolve();
   let origin = '';
+  let latestFindings = null;
 
   const hostAllowed = (req) => req.headers.host === new URL(origin).host;
   const originAllowed = (req) => !req.headers.origin || req.headers.origin === origin;
@@ -50,22 +62,30 @@ export function startServer({ repo, base, lang, port = 0 }) {
     },
     'GET /api/audit': async (req, res, url) => {
       const fetch = url.searchParams.get('fetch') === '1';
-      json(res, 200, await audit({ repo, base, fetch }));
+      if (fetch) sizes.clear();
+      const result = await audit({ repo, base, fetch });
+      latestFindings = result.findings;
+      json(res, 200, result);
+    },
+    // Kept apart from the audit: walking the worktree folders must not delay the findings.
+    'GET /api/sizes': async (req, res) => {
+      const findings = latestFindings ?? (await audit({ repo, base, fetch: false })).findings;
+      json(res, 200, { sizes: await sizes.all(findings) });
     },
     'POST /api/run': async (req, res) => {
       const body = JSON.parse(await readBody(req));
       const task = queue.then(() => executeOption({
-        repo, base, findingId: String(body.id), optionKey: String(body.option), input: body.input,
+        repo, base, sizes, findingId: String(body.id), optionKey: String(body.option), input: body.input,
       }));
       queue = task.catch(() => {});
-      json(res, 200, await task);
+      json(res, 200, reportFreed(await task));
     },
     'POST /api/run-batch': async (req, res) => {
       const body = JSON.parse(await readBody(req));
       if (!Array.isArray(body.ids) || body.ids.length > MAX_BATCH_IDS) throw new Error('Invalid batch.');
-      const task = queue.then(() => executeBatch({ repo, base, optionKey: String(body.option), ids: body.ids.map(String) }));
+      const task = queue.then(() => executeBatch({ repo, base, sizes, optionKey: String(body.option), ids: body.ids.map(String) }));
       queue = task.catch(() => {});
-      json(res, 200, await task);
+      json(res, 200, reportFreed(await task));
     },
   };
 

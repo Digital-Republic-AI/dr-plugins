@@ -1,4 +1,5 @@
 import { GROUP_ORDER } from './constants.mjs';
+import { formatBytes } from './format.mjs';
 
 const CSS = `
 :root{
@@ -64,7 +65,10 @@ input[type=checkbox]{width:1.25rem;height:1.25rem;cursor:pointer;min-height:0;ac
 .fold[aria-expanded=false]::before{transform:rotate(-45deg)}
 .count{font-family:var(--mono);color:var(--muted);font-size:.85rem}
 .row{border-bottom:1px solid var(--line)}
-.rowmain{display:grid;grid-template-columns:1.6rem minmax(0,1fr) 9.5rem auto;gap:.75rem;align-items:center;padding:.6rem 0}
+.rowmain{display:grid;grid-template-columns:1.6rem minmax(0,1fr) 5.5rem 9.5rem auto;gap:.75rem;align-items:center;padding:.6rem 0}
+.size{font-family:var(--mono);font-size:.85rem;font-weight:600;text-align:right;white-space:nowrap}
+.size.later{color:var(--muted);font-weight:400}
+.freed{margin:.35rem 0 0;font-size:.9rem;font-weight:600}
 .indent .rowmain{padding-left:1.25rem}
 .name{min-width:0}
 .line1{display:flex;gap:.5rem;align-items:baseline;min-width:0}
@@ -99,7 +103,7 @@ ul.items{margin:0;padding:0;list-style:none;font-family:var(--mono);font-size:.8
 .topbar::after{content:"";position:absolute;inset:0;width:35%;background:var(--accent);animation:slide 1.2s var(--ease) infinite}
 @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
 .dim{opacity:.55;pointer-events:none;transition:opacity .2s var(--ease)}
-@media (max-width:48rem){.rowmain{grid-template-columns:1.6rem minmax(0,1fr)}.when,.ops{grid-column:2}.ops{justify-content:flex-start}}
+@media (max-width:48rem){.rowmain{grid-template-columns:1.6rem minmax(0,1fr)}.size,.when,.ops{grid-column:2}.size{text-align:left}.size:empty{display:none}.ops{justify-content:flex-start}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}.node{animation:none;opacity:1}.topbar::after{animation:none;width:100%}}
 `;
 
@@ -112,7 +116,15 @@ const STRINGS = {
     groups: { tree: 'Alterações não commitadas', worktrees: 'Worktrees', local: 'Branches locais', remote: 'Branches remotas já mergeadas', stashes: 'Stashes' },
     sev: { safe: 'Seguro', review: 'Revisar', risk: 'Risco' }, confirm: 'Confirmar', log: 'Registro', running: 'Executando...',
     placeholders: { message: 'Mensagem do commit' }, lastCommit: 'Último commit', noDate: 'sem data', sortLabel: 'Ordenar por',
-    sorts: { default: 'Tipo', oldest: 'Data: mais antigos primeiro', newest: 'Data: mais recentes primeiro', name: 'Nome' },
+    sorts: { default: 'Tipo', oldest: 'Data: mais antigos primeiro', newest: 'Data: mais recentes primeiro', name: 'Nome', largest: 'Tamanho: maiores primeiro' },
+    measuring: 'calculando o espaço de cada item...',
+    sessionTotal: (disk, objects) => `Total nesta sessão: ${[disk && `${disk} em disco`, objects && `${objects} em objetos do Git que o gc recupera depois`].filter(Boolean).join('; ')}.`,
+    freedDisk: (s) => `Espaço liberado em disco: ${s}.`, freedObjects: (s) => `Objetos do Git que o gc recupera depois: ${s}.`,
+    sizeTitle: { disk: 'Espaço da pasta em disco, liberado ao remover a worktree', objects: 'Objetos do Git que só este item mantém; o Git recupera o espaço depois, na coleta de lixo (gc)' },
+    sizeDetail: {
+      disk: (s) => `A pasta ocupa ${s} em disco; remover a worktree libera esse espaço na hora.`,
+      objects: (s) => `Mantém ${s} em objetos do Git que nenhuma outra referência usa. Apagar não libera na hora: o Git recupera esse espaço depois, na coleta de lixo (gc).`,
+    },
     tabAll: 'Todos', emptyTab: 'Nada nesta aba com estes filtros.', search: 'Buscar por nome ou autor',
     today: 'hoje', daysAgo: (n) => `há ${n} dia(s)`, details: 'Detalhes', hide: 'Ocultar', collapseAll: 'Recolher tudo', expandAll: 'Expandir tudo',
     selected: (n) => `${n} selecionado(s)`, clear: 'Limpar seleção', selectAll: 'Selecionar todos desta lista', mixed: 'Selecione itens do mesmo tipo para agir em lote.',
@@ -145,7 +157,15 @@ const STRINGS = {
     groups: { tree: 'Uncommitted changes', worktrees: 'Worktrees', local: 'Local branches', remote: 'Merged remote branches', stashes: 'Stashes' },
     sev: { safe: 'Safe', review: 'Review', risk: 'Risk' }, confirm: 'Confirm', log: 'Log', running: 'Running...',
     placeholders: { message: 'Commit message' }, lastCommit: 'Last commit', noDate: 'no date', sortLabel: 'Sort by',
-    sorts: { default: 'Type', oldest: 'Date: oldest first', newest: 'Date: newest first', name: 'Name' },
+    sorts: { default: 'Type', oldest: 'Date: oldest first', newest: 'Date: newest first', name: 'Name', largest: 'Size: largest first' },
+    measuring: 'measuring the space of each item...',
+    sessionTotal: (disk, objects) => `Session total: ${[disk && `${disk} on disk`, objects && `${objects} of git objects for gc to reclaim later`].filter(Boolean).join('; ')}.`,
+    freedDisk: (s) => `Disk space freed: ${s}.`, freedObjects: (s) => `Git objects left for gc to reclaim later: ${s}.`,
+    sizeTitle: { disk: 'Space of the folder on disk, freed when the worktree is removed', objects: 'Git objects only this item holds; git reclaims the space later, on garbage collection (gc)' },
+    sizeDetail: {
+      disk: (s) => `The folder takes ${s} on disk; removing the worktree frees it right away.`,
+      objects: (s) => `Holds ${s} of git objects no other ref uses. Deleting does not free it on the spot: git reclaims that space later, on garbage collection (gc).`,
+    },
     tabAll: 'All', emptyTab: 'Nothing in this tab with these filters.', search: 'Search by name or author',
     today: 'today', daysAgo: (n) => `${n} day(s) ago`, details: 'Details', hide: 'Hide', collapseAll: 'Collapse all', expandAll: 'Expand all',
     selected: (n) => `${n} selected`, clear: 'Clear selection', selectAll: 'Select all in this list', mixed: 'Select items of the same kind to act in bulk.',
@@ -174,10 +194,11 @@ const STRINGS = {
 
 const CLIENT = `
 const T = STRINGS[LANG] ?? STRINGS.en;
-const BATCH_SIZE = 100, COLLAPSE_ABOVE = 60, STEP_MS = 2200, MS_PER_DAY = 86400000, ARM_MS = 5000;
+const BATCH_SIZE = 100, COLLAPSE_ABOVE = 60, STEP_MS = 2200, MS_PER_DAY = 86400000, ARM_MS = 5000, UNARMED_POLL_MS = 500;
 const TABS = ['safe', 'review', 'risk', 'all'];
 const state = {
   data: null, fatal: null, busy: false, loadStart: 0, tab: null, sort: 'default', query: '',
+  sizes: {}, sizeSeq: 0, measuring: false, freed: { disk: 0, objects: 0 }, freedActions: 0,
   dismissed: new Set(), results: new Map(), log: [], selected: new Set(), collapsed: new Set(), open: new Set(), inputs: new Map(),
   progress: null, cancel: false, pending: null, confirmText: '', notice: null, seeded: false,
 };
@@ -191,6 +212,21 @@ const day = (iso) => (iso ? iso.slice(0, 10) : null);
 const ageDays = (iso) => (iso ? Math.floor((Date.now() - Date.parse(iso)) / MS_PER_DAY) : null);
 const ageText = (iso) => { const n = ageDays(iso); return n === null ? T.noDate : n < 1 ? T.today : T.daysAgo(n); };
 const baseName = (path) => path.split('/').filter(Boolean).pop();
+const fmt = (bytes) => formatBytes(bytes, LANG);
+const sizeOf = (finding) => { const size = state.sizes[finding.id]; return size && size.bytes > 0 ? size : null; };
+const bytesOf = (finding) => { const size = sizeOf(finding); return size ? size.bytes : 0; };
+const withTotal = (text, list) => { const total = list.reduce((sum, f) => sum + bytesOf(f), 0); return total ? text + '  |  ' + fmt(total) : text; };
+const addFreed = (total, part) => { total.disk += part.disk; total.objects += part.objects; };
+function recordFreed(freed) {
+  if (!freed.disk && !freed.objects) return;
+  addFreed(state.freed, freed); state.freedActions += 1;
+}
+function freedText(freed) {
+  const parts = [];
+  if (freed.disk) parts.push(T.freedDisk(fmt(freed.disk)));
+  if (freed.objects) parts.push(T.freedObjects(fmt(freed.objects)));
+  return parts.join(' ');
+}
 
 async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers: { 'x-token': TOKEN, 'content-type': 'application/json' } });
@@ -223,7 +259,28 @@ async function load(fetchRemote) {
     for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
     seedCollapsed();
   } catch (error) { state.fatal = error.message; }
-  state.busy = false; stopLoader(); render();
+  state.busy = false; stopLoader();
+  if (!state.fatal) loadSizes();
+  render();
+}
+// A redraw would disarm a destructive button the user is about to confirm, so the sizes wait for it.
+function renderWhenUnarmed() {
+  if ($('.ops button.armed')) { setTimeout(renderWhenUnarmed, UNARMED_POLL_MS); return; }
+  render();
+}
+async function loadSizes() {
+  const seq = ++state.sizeSeq;
+  state.measuring = true;
+  try {
+    const out = await api('/api/sizes');
+    if (seq !== state.sizeSeq) return;
+    state.sizes = out.sizes;
+  } catch (error) {
+    if (seq !== state.sizeSeq) return;
+    state.log.push({ command: 'sizes', ok: false, output: error.message });
+  }
+  state.measuring = false;
+  renderWhenUnarmed();
 }
 function seedCollapsed() {
   if (state.seeded) return;
@@ -244,7 +301,7 @@ function matches(finding) {
 function sortFindings(list) {
   const byDate = (a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999');
   const byName = (a, b) => T.k[a.kind](a.params)[0].localeCompare(T.k[b.kind](b.params)[0]);
-  const sorters = { oldest: byDate, newest: (a, b) => -byDate(a, b), name: byName };
+  const sorters = { oldest: byDate, newest: (a, b) => -byDate(a, b), name: byName, largest: (a, b) => bytesOf(b) - bytesOf(a) };
   return state.sort in sorters ? [...list].sort(sorters[state.sort]) : list;
 }
 
@@ -280,6 +337,9 @@ async function run(finding, option, input) {
     const out = await api('/api/run', { method: 'POST', body: JSON.stringify({ id: finding.id, option: option.key, input }) });
     if (option.key === 'keep') state.dismissed.add(finding.id);
     state.log.push(...out.steps);
+    recordFreed(out.freed);
+    const freed = freedText(out.freed);
+    state.notice = freed ? { text: freed, fail: false } : null;
     if (!out.ok) { state.results.set(finding.id, { text: out.steps.at(-1).output, fail: true }); state.open.add(finding.id); }
     else state.results.delete(finding.id);
   } catch (error) {
@@ -303,10 +363,11 @@ function inputsView(finding) {
 
 function detailsView(finding, detail) {
   const result = state.results.get(finding.id);
-  const items = finding.params.items?.length ? el('ul', { className: 'items' }, finding.params.items.map((line) => el('li', { textContent: line }))) : null;
+  const size = sizeOf(finding);
+  const items =finding.params.items?.length ? el('ul', { className: 'items' }, finding.params.items.map((line) => el('li', { textContent: line }))) : null;
   const previews = finding.options.filter((o) => o.preview.length).map((o) => el('p', { className: 'cmd', textContent: (T.options[o.key] ?? o.key) + ':  ' + o.preview.join(' && ') }));
   return el('div', { className: 'details' },
-    el('p', { textContent: detail }), items, previews, inputsView(finding),
+    el('p', { textContent: detail }), size ? el('p', { textContent: T.sizeDetail[size.scope](fmt(size.bytes)) }) : null, items, previews, inputsView(finding),
     result ? el('p', { className: 'result' + (result.fail ? ' fail' : ''), textContent: result.text }) : null);
 }
 
@@ -320,11 +381,13 @@ function rowView(finding, nested) {
   more.addEventListener('click', () => { if (open) state.open.delete(finding.id); else state.open.add(finding.id); render(); });
   ops.append(more);
   const meta = el('div', { className: 'when' }, el('b', { textContent: ageText(finding.date) }), day(finding.date) ?? '', finding.author ? el('span', { textContent: '  ' + T.by + ' ' + finding.author }) : null);
+  const size = sizeOf(finding);
+  const sizeCell = el('span', { className: 'size' + (size && size.scope === 'objects' ? ' later' : ''), textContent: size ? fmt(size.bytes) : '', title: size ? T.sizeTitle[size.scope] : '' });
   const main = el('div', { className: 'rowmain' }, check,
     el('div', { className: 'name' },
       el('div', { className: 'line1' }, el('span', { className: 'tag ' + finding.severity, textContent: T.sev[finding.severity] }), el('p', { className: 'title mono', textContent: title, title })),
       el('p', { className: 'hint', textContent: hint })),
-    meta, ops);
+    sizeCell, meta, ops);
   return el('article', { className: 'row' + (nested ? ' indent' : '') }, main, open ? detailsView(finding, detail) : null);
 }
 
@@ -352,7 +415,7 @@ function prefixOf(finding) {
 }
 function groupView(group, list) {
   const key = group;
-  const head = el('div', { className: 'group-head' }, foldButton(key, T.groups[group]), selectAllBox(list), el('h2', { textContent: T.groups[group] }), el('span', { className: 'count', textContent: String(list.length) }));
+  const head = el('div', { className: 'group-head' }, foldButton(key, T.groups[group]), selectAllBox(list), el('h2', { textContent: T.groups[group] }), el('span', { className: 'count', textContent: withTotal(String(list.length), list) }));
   const section = el('section', { className: 'group' }, head);
   if (state.collapsed.has(key)) return section;
   if (group !== 'remote') { section.append(...sortFindings(list).map((f) => rowView(f, false))); return section; }
@@ -394,11 +457,13 @@ function filters() {
 async function runBatch(optionKey, ids) {
   state.progress = { done: 0, total: ids.length, label: T.options[optionKey] ?? optionKey }; state.cancel = false; state.pending = null; state.notice = null; render();
   let failed = 0;
+  const freed = { disk: 0, objects: 0 };
   for (let i = 0; i < ids.length && !state.cancel; i += BATCH_SIZE) {
     const chunk = ids.slice(i, i + BATCH_SIZE);
     try {
       const out = await api('/api/run-batch', { method: 'POST', body: JSON.stringify({ option: optionKey, ids: chunk }) });
       state.log.push(...out.steps);
+      addFreed(freed, out.freed);
       for (const item of out.failed) { failed += 1; state.results.set(item.id, { text: item.error, fail: true }); }
     } catch (error) {
       failed += chunk.length; state.log.push({ command: optionKey + ' (batch)', ok: false, output: error.message });
@@ -408,7 +473,9 @@ async function runBatch(optionKey, ids) {
   }
   const done = state.progress.done;
   state.progress = null; state.selected.clear(); state.confirmText = '';
-  state.notice = state.notice ?? (failed ? { text: T.batchFailed(failed), fail: true } : { text: T.batchDone(done), fail: false });
+  recordFreed(freed);
+  const outcome = [failed ? T.batchFailed(failed) : T.batchDone(done), freedText(freed)].filter(Boolean).join(' ');
+  state.notice = state.notice ?? { text: outcome, fail: failed > 0 };
   await load(false);
 }
 
@@ -425,7 +492,7 @@ function dock(findings) {
   const common = chosen.length ? chosen[0].options.filter((o) => o.key !== 'keep' && !o.input && chosen.every((f) => f.options.some((x) => x.key === o.key && !x.input))) : [];
   const clear = el('button', { type: 'button', className: 'small ghost', textContent: T.clear });
   clear.addEventListener('click', () => { state.selected.clear(); state.pending = null; render(); });
-  const inner = el('div', { className: 'dock-inner' }, el('strong', { textContent: T.selected(state.selected.size) }));
+  const inner = el('div', { className: 'dock-inner' }, el('strong', { textContent: withTotal(T.selected(state.selected.size), chosen) }));
   if (!common.length) inner.append(el('span', { className: 'sub', textContent: T.mixed }));
   const pending = state.pending;
   for (const option of common) {
@@ -482,9 +549,14 @@ function draw() {
   if (state.busy) root.append(el('div', { className: 'topbar', role: 'progressbar' }));
   root.append(
     el('header', { className: 'head' }, el('h1', { textContent: T.title }), refresh),
-    el('p', { className: 'sub mono', textContent: data.root + '  |  ' + T.base + ': ' + data.baseRef }),
+    el('p', { className: 'sub mono', textContent: data.root + '  |  ' + T.base + ': ' + data.baseRef + (state.measuring ? '  |  ' + T.measuring : '') }),
     el('p', { className: 'summary', textContent: live.length ? T.summary(live.length, count('safe'), count('review'), count('risk')) : T.none }),
     ...data.warnings.map((w) => el('p', { className: 'warn', textContent: T.warn[w.code] ?? w.code, title: w.detail ?? '' })));
+  // After a single action the notice already says it all; the total starts to matter from the second on.
+  if (state.freedActions > 1) {
+    const { disk, objects } = state.freed;
+    root.append(el('p', { className: 'freed', textContent: T.sessionTotal(disk ? fmt(disk) : '', objects ? fmt(objects) : '') }));
+  }
   if (state.notice) {
     const close = el('button', { type: 'button', className: 'small ghost', textContent: 'x', ariaLabel: T.hide });
     close.addEventListener('click', () => { state.notice = null; render(); });
@@ -530,6 +602,7 @@ const TOKEN = ${JSON.stringify(token)};
 const LANG = ${JSON.stringify(safeLang)};
 const GROUP_ORDER = ${JSON.stringify(GROUP_ORDER)};
 const STRINGS = ${scriptSafe(toSource(STRINGS))};
+${formatBytes.toString()}
 ${CLIENT}
 </script></body></html>`;
 }

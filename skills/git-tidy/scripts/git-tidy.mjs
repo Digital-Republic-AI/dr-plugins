@@ -3,7 +3,10 @@ import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { audit } from './lib/audit.mjs';
+import { LOG_LOCALE, SIZE_SCOPE } from './lib/constants.mjs';
+import { formatBytes } from './lib/format.mjs';
 import { startServer } from './lib/server.mjs';
+import { createSizeCache } from './lib/sizes.mjs';
 
 const EXIT_USAGE = 2;
 const EXIT_GIT = 3;
@@ -19,6 +22,7 @@ Options:
   --no-fetch      Skip "git fetch --prune" before auditing
   --port <n>      Port for serve (default: random)
   --no-open       Do not open the browser
+  --sizes         audit: measure the space each finding takes
   --json          audit: print the raw JSON`;
 
 function parse() {
@@ -28,6 +32,7 @@ function parse() {
       options: {
         repo: { type: 'string' }, base: { type: 'string' }, lang: { type: 'string', default: 'pt-BR' },
         'no-fetch': { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, json: { type: 'boolean' },
+        sizes: { type: 'boolean' },
       },
     });
     return { values, command: positionals[0] ?? 'serve' };
@@ -50,9 +55,20 @@ function summarize(result) {
   if (!result.findings.length) lines.push('Nothing to tidy.');
   for (const finding of result.findings) {
     const options = finding.options.map((option) => option.key).join(' | ');
-    lines.push(`[${finding.severity}] ${finding.id}  ->  ${options}`);
+    lines.push(`[${finding.severity}] ${finding.id}  ->  ${options}${sizeNote(finding.size)}`);
   }
   return lines.join('\n');
+}
+
+function sizeNote(size) {
+  if (!size?.bytes) return '';
+  const where = size.scope === SIZE_SCOPE.DISK ? 'on disk' : 'of git objects, reclaimed by gc';
+  return `  (${formatBytes(size.bytes, LOG_LOCALE)} ${where})`;
+}
+
+async function attachSizes(findings) {
+  const sizes = await createSizeCache().all(findings);
+  for (const finding of findings) finding.size = sizes[finding.id] ?? null;
 }
 
 async function main() {
@@ -61,6 +77,7 @@ async function main() {
   const common = { repo, base: values.base };
   if (command === 'audit') {
     const result = await audit({ ...common, fetch: !values['no-fetch'] });
+    if (values.sizes) await attachSizes(result.findings);
     console.log(values.json ? JSON.stringify(result, null, 2) : summarize(result));
     return;
   }
