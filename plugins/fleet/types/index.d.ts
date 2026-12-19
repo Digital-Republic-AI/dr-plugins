@@ -18,6 +18,9 @@ export type Worker = {
   isDone: boolean
   // The name given by `/fleet rename`; the engine's address stays `name`.
   label?: string
+  // A teammate the fleet did not start: shown in the pane, and its messages
+  // always reach the lead model.
+  isAdopted?: boolean
 }
 
 export type QueueItem = {
@@ -48,7 +51,8 @@ export type RunState = {
 
 export type FleetTab = 'workers' | 'tasks'
 
-export type FleetView = { tab: FleetTab; selected?: string; taskName?: string; isComposing?: boolean }
+// `confirmStop`: the worker whose stop button was pressed once and waits for the second press.
+export type FleetView = { tab: FleetTab; selected?: string; taskName?: string; isComposing?: boolean; confirmStop?: string }
 
 // One item of a task plan (`.claude/fleet/tasks/<name>.md`): a checklist line
 // with an id, the agent type it names and the ids it waits for.

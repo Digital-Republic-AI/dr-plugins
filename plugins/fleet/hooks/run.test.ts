@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { RunState } from '../types'
-import { finishUnit, pickUnits, rebindUnit, releaseUnit, startUnit, unitWorkerName } from './run'
+import type { RunState, Worker } from '../types'
+import { endedUnits, finishUnit, pickUnits, rebindUnit, releaseUnit, startUnit, unitWorkerName } from './run'
 
 test('a unit is named for its items and the room cuts the units picked', () => {
   const units = [
@@ -36,4 +36,15 @@ test('a queued unit follows its renamed worker, and a refused one is released an
   expect(released.running).toEqual(['T9'])
   expect(released.halted).toBe('agent teams are off')
   expect(releaseUnit(released, 'task-T9', 'later').halted).toBe('agent teams are off')
+})
+
+test('a unit is given up once its worker ended without a report and the grace passed', () => {
+  const worker = (name: string, isDone: boolean, lastSeenAt = 0): Worker => ({ name, agentId: name, status: isDone ? 'completed' : 'running', startedAt: 0, lastSeenAt, isDone })
+  const run: RunState = { task: 't', units: { 'task-T1': ['T1'], 'task-T2': ['T2'], 'task-T3': ['T3'], 'task-T4': ['T4'], 'task-T5': ['T5'] }, running: ['T1', 'T2', 'T4', 'T5'], finished: ['T3'] }
+  const workers = [worker('task-T1', true, 100), worker('task-T2', false), worker('task-T3', true, 100), worker('task-T5', true, 900)]
+  // T2 is at work, T3 already reported, T4 waits in the queue, T5 ended a moment ago.
+  expect(endedUnits(run, workers, ['task-T4'], 1000, 500)).toEqual(['task-T1'])
+  expect(endedUnits(run, workers, ['task-T4'], 1400, 500)).toEqual(['task-T1', 'task-T5'])
+  // A worker the state does not hold is not taken for an ended one.
+  expect(endedUnits(run, [], [], 1000, 0)).toEqual([])
 })

@@ -23,18 +23,22 @@ import {
   MAX_ENDED_WORKERS,
   NEW_WORKER_BASE,
   PANE,
+  PANE_ANSWER_TEXT,
   PANE_TITLE,
   POLL_MS,
   PROJECT_POLICY_PATH,
   STORE_LABELS_PREFIX,
   STORE_MAX_WORKERS,
+  STORE_RECORD_TTL_MS,
   STORE_RELAY,
   STORE_WORKERS_PREFIX,
   TASKS_DIR,
   TEAM_MODES_WITH_PANES,
   TOAST_TEXT,
+  UNREPORTED_GRACE_MS,
   WORKER_BACKGROUND_POLL_MS,
   WORKER_COMMAND_REFUSED,
+  WORKER_GUARD_FAILED,
   WORKER_HIDDEN_ATTACHMENT_TEXT,
   WORKER_HIDDEN_ATTACHMENT_TYPES,
   WORKER_PANE_REFUSED,
@@ -52,16 +56,20 @@ import {
   HELP,
   LEAD_NAME,
   classificationText,
+  endedUnits,
   finishUnit,
   findWorker,
+  haltReason,
   hasBackgroundWork,
   interpreterPrompt,
   labelMap,
   IDLE_NOTIFICATION,
   isComplexityTier,
+  isExpiredRecord,
   isLive,
   isReport,
   isTaskFile,
+  isTaskName,
   liveCount,
   manualBrief,
   manualTask,
@@ -76,6 +84,7 @@ import {
   pruneEnded,
   pushLog,
   queueNext,
+  readWorkerRecord,
   readyUnits,
   rebindUnit,
   reduceTaskCall,
@@ -85,6 +94,7 @@ import {
   releaseUnit,
   renameWorker,
   resolveModel,
+  senderOf,
   setMark,
   startUnit,
   taskFilePath,
@@ -95,6 +105,7 @@ import {
   uniqueName,
   unitWorkerName,
   withStatus,
+  withWorkerName,
 } from './core'
 import type { ModelTiers } from './modelChoice'
 import { paneTree } from './pane'
@@ -141,6 +152,8 @@ const live = {
   // A worker's address in its lead's fleet, and the label the lead gave it.
   identity: null as TeammateIdentity | null,
   label: null as string | null,
+  // The plan error a run last noted, so a file left broken is noted once.
+  planError: null as string | null,
 }
 
 type HiddenSite = 'AssistantMessage' | 'ToolUse' | 'ToolResult' | 'ToolGroup' | 'UserMessage' | 'Spinner' | 'TurnDuration' | 'ToolProgress'
@@ -167,6 +180,7 @@ export const register: Register = on => {
   live.hasBackgroundWork = false
   live.identity = null
   live.label = null
+  live.planError = null
 
   on('session.start', async ($, e, next) => {
     // Started here, ahead of the first draw, and awaited before the hook
@@ -181,8 +195,6 @@ export const register: Register = on => {
         argumentHint: '[spawn|send|stop|rename|plan|run|relay|help|<request>] ...',
       })
       .catch(report($))
-    await loadPrefs($)
-    await reconcile($)
     const policy = await guard
     await update($, isWorker, () => policy !== null)
     if (policy) await armWorker($)
@@ -201,10 +213,10 @@ export const register: Register = on => {
   // join the fleet too. The mod's own $.agent.spawn skips this hook.
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
-    if (e.isTeammate && started.agentId) {
+    if (e.isTeammate && started.agentId && !(await workerPolicy($))) {
       const now = await $.clock.now()
       const name = e.name ?? started.teammateId?.split('@')[0] ?? started.agentId
-      await update($, workers, ws => reduceSpawned(ws, { name, agentId: started.agentId!, teammateId: started.teammateId, task: { source: 'manual', ref: name, title: taskTitle(e.description ?? e.prompt) }, now }))
+      await update($, workers, ws => reduceSpawned(ws, { name, agentId: started.agentId!, teammateId: started.teammateId, task: { source: 'manual', ref: name, title: taskTitle(e.description ?? e.prompt) }, now, isAdopted: true }))
       await note($, `${name} joined (spawned by the lead)`)
       ensureTick($)
     }
@@ -214,7 +226,12 @@ export const register: Register = on => {
   on('session.receive', async ($, e, next) => {
     const origin = e.origin
     if (!('teammate' in origin) || origin.teammate === LEAD_NAME) return next(e)
+    // A worker reads what its peers send it, and a teammate the fleet does not
+    // know is none of its business: both go on untouched.
+    if (await workerPolicy($)) return next(e)
     const from = origin.teammate
+    const sender = senderOf(await read($, workers), from)
+    if (!sender) return next(e)
     const now = await $.clock.now()
     // The engine's own idle notice arrives as JSON: the worker goes idle in
     // the pane, and the lead model is not shown the payload.
@@ -228,11 +245,13 @@ export const register: Register = on => {
     if (isReport(e.text)) await onReport($, from)
     const isBlocked = isReport(e.text, BLOCKED_PREFIX)
     const pass = await read($, relay)
-    if (pass || isBlocked) return next(e)
+    // The lead model waits on the teammates it started itself.
+    if (pass || isBlocked || sender.isAdopted) return next(e)
     return { consumed: 'fleet: shown in the Fleet pane' }
   }).catch(($, e, next) => (hookFailed($, 'session.receive', next.error), next(e)))
 
   on('classic.TeammateIdle', async ($, e, next) => {
+    if (await workerPolicy($)) return next(e)
     const now = await $.clock.now()
     await update($, workers, ws => markIdle(ws, e.teammate_name, now))
     const worker = findWorker(await read($, workers), e.teammate_name)
@@ -251,7 +270,9 @@ export const register: Register = on => {
     const called = await next(e)
     if (policy && called.deny === undefined) await trackTasks($, e.tool, input, called.result)
     return called
-  }).catch(($, e, next) => (hookFailed($, 'tool.call', next.error), next(e)))
+    // A guard that failed before it decided refuses the call inside a worker;
+    // anywhere else, and once the call went through, the event goes on.
+  }).catch(($, e, next) => (hookFailed($, 'tool.call', next.error), next.called || !live.identity ? next(e) : { deny: WORKER_GUARD_FAILED }))
   // Serves the worker's task list tool; the hook above has already followed the list.
   // An MCP-shaped tool answers text, the shape the engine validates.
   on('tool.call', { tool: WORKER_TASKS_TOOL }, (_$, e) => {
@@ -418,9 +439,32 @@ async function renameCommand($: EngineInterface, name: string, label: string): P
   return `${name} is now called ${label}.`
 }
 
-// Outside a worker: the lead model gets the fleet's own tool.
+// Outside a worker: the lead's preferences and roster are read, the lead model
+// gets the fleet's own tool, and the records of long-gone leads are dropped.
 async function armLead($: EngineInterface): Promise<void> {
+  await loadPrefs($)
+  await reconcile($)
   await $.tool.register({ name: LEAD_COMMAND_TOOL_NAME, description: `${LEAD_COMMAND_TOOL_DESCRIPTION}\n${HELP}`, inputSchema: LEAD_COMMAND_TOOL_SCHEMA, isDeferred: false }).catch(report($))
+  await sweepRecords($).catch(report($))
+}
+
+// A record an earlier version wrote carries no time: it is stamped now, and
+// ages from here. Labels go with the record of their lead.
+async function sweepRecords($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  const keys = await $.store.keys()
+  for (const key of keys.filter(k => k.startsWith(STORE_WORKERS_PREFIX))) {
+    const record = readWorkerRecord(await $.store.get(key))
+    if (record && record.updatedAt === null) await $.store.set(key, { ...record, updatedAt: now })
+    else if (!record || isExpiredRecord(record, now, STORE_RECORD_TTL_MS)) await dropRecord($, key.slice(STORE_WORKERS_PREFIX.length))
+  }
+  const orphans = keys.filter(k => k.startsWith(STORE_LABELS_PREFIX) && !keys.includes(`${STORE_WORKERS_PREFIX}${k.slice(STORE_LABELS_PREFIX.length)}`))
+  for (const key of orphans) await $.store.delete(key)
+}
+
+async function dropRecord($: EngineInterface, leadSession: string): Promise<void> {
+  await $.store.delete(`${STORE_WORKERS_PREFIX}${leadSession}`)
+  await $.store.delete(`${STORE_LABELS_PREFIX}${leadSession}`)
 }
 
 type Roster = Awaited<ReturnType<EngineInterface['agent']['list']>>
@@ -445,7 +489,7 @@ async function reconcile($: EngineInterface): Promise<void> {
 function mergeRoster(ws: readonly Worker[], roster: Roster, now: number): Worker[] {
   const merged = reduceRoster(ws, roster, now)
   const unknown = roster.filter(a => a.teammateId && !merged.some(w => w.agentId === a.id || w.teammateId === a.teammateId))
-  return unknown.reduce((acc, a) => reduceSpawned(acc, { name: a.name ?? a.id, agentId: a.id, teammateId: a.teammateId, task: { source: 'manual', ref: a.name ?? a.id, title: taskTitle(a.description) }, now }), merged)
+  return unknown.reduce((acc, a) => reduceSpawned(acc, { name: a.name ?? a.id, agentId: a.id, teammateId: a.teammateId, task: { source: 'manual', ref: a.name ?? a.id, title: taskTitle(a.description) }, now, isAdopted: true }), merged)
 }
 
 // Checks run one after another, so two calls never start two timers.
@@ -453,11 +497,13 @@ function ensureTick($: EngineInterface): void {
   live.tickCheck = live.tickCheck.then(() => syncTick($)).catch(report($))
 }
 
+// The poll runs while there is something to follow: a live worker, a worker
+// waiting in the queue, or a run that has not ended.
 async function syncTick($: EngineInterface): Promise<void> {
-  const anyLive = (await read($, workers)).some(isLive)
-  if (anyLive && !live.tick) {
-    live.tick = $.clock.every(POLL_MS, () => void refresh($))
-  } else if (!anyLive && live.tick) {
+  const isBusy = (await read($, workers)).some(isLive) || (await read($, queue)).length > 0 || (await read($, run)) !== null
+  if (isBusy && !live.tick) {
+    live.tick = $.clock.every(POLL_MS, () => void refresh($).catch(report($)))
+  } else if (!isBusy && live.tick) {
     live.tick.cancel()
     live.tick = null
   }
@@ -465,8 +511,32 @@ async function syncTick($: EngineInterface): Promise<void> {
 
 async function refresh($: EngineInterface): Promise<void> {
   await reconcile($)
+  await releaseEndedUnits($)
   await drainQueue($)
   if (await read($, run)) await advanceRun($)
+  ensureTick($)
+}
+
+// A worker that ended without a report (a crash, a closed pane) still holds
+// its items: they go back to the plan, or the run would wait on them forever.
+async function releaseEndedUnits($: EngineInterface): Promise<void> {
+  const current = await read($, run)
+  if (!current) return
+  const queued = (await read($, queue)).map(item => item.name)
+  const ended = endedUnits(current, await read($, workers), queued, await $.clock.now(), UNREPORTED_GRACE_MS)
+  for (const name of ended) await giveBack($, name, `${name} ended without a report`)
+}
+
+// Returns the items a worker still holds to the plan (`[ ]`); the run counts
+// them as handed out, so it does not dispatch them again. Items the worker
+// already reported are left as they are.
+async function giveBack($: EngineInterface, workerName: string, why: string): Promise<void> {
+  const current = await read($, run)
+  const held = (current?.units[workerName] ?? []).filter(id => current?.running.includes(id))
+  if (!current || !held.length) return
+  await writeMarks($, current.task, held, 'pending')
+  await update($, run, r => (r ? finishUnit(r, workerName) : r))
+  await note($, `${held.join(', ')} given back: ${why}`)
 }
 
 async function teamsReady($: EngineInterface): Promise<string | null> {
@@ -652,6 +722,12 @@ async function sendTo($: EngineInterface, name: string, text: string): Promise<s
 async function stopWorker($: EngineInterface, name: string): Promise<string> {
   const worker = findWorker(await read($, workers), name)
   if (!worker) return `No worker named ${name}.`
+  // A worker that already ended has nothing to stop; the items it may still
+  // hold are given back all the same.
+  if (worker.isDone) {
+    await releaseStopped($, worker.name)
+    return `${worker.name} had already ended.`
+  }
   const stopped = await $.tool.call({ tool: 'TaskStop', task_id: worker.agentId })
   if (stopped.deny !== undefined || stopped.isError) {
     const reason = stopped.deny ?? stopped.text ?? 'TaskStop failed'
@@ -660,13 +736,16 @@ async function stopWorker($: EngineInterface, name: string): Promise<string> {
   }
   const now = await $.clock.now()
   await update($, workers, ws => markDone(ws, worker.name, now, 'killed'))
-  const current = await read($, run)
-  const held = current?.units[worker.name]
-  if (current && held?.length) await writeMarks($, current.task, held, 'pending')
-  await update($, run, r => (r ? finishUnit(r, worker.name) : r))
   await note($, `${worker.name} stopped`)
-  ensureTick($)
+  await releaseStopped($, worker.name)
   return `${worker.name} stopped.`
+}
+
+// The run follows a stop at once: with no worker left the poll would not.
+async function releaseStopped($: EngineInterface, workerName: string): Promise<void> {
+  await giveBack($, workerName, `${workerName} was stopped`)
+  if (await read($, run)) await advanceRun($)
+  ensureTick($)
 }
 
 async function onReport($: EngineInterface, from: string): Promise<void> {
@@ -699,9 +778,7 @@ async function workerInstructions($: EngineInterface): Promise<string> {
 // Recorded before the spawn, so the worker finds itself on its first tool call.
 async function recordWorker($: EngineInterface, name: string): Promise<void> {
   const key = `${STORE_WORKERS_PREFIX}${await $.session.id()}`
-  const known = await $.store.get(key)
-  const names = Array.isArray(known) ? known.filter((n): n is string => typeof n === 'string') : []
-  if (!names.includes(name)) await $.store.set(key, [...names, name])
+  await $.store.set(key, withWorkerName(readWorkerRecord(await $.store.get(key)), name, await $.clock.now()))
 }
 
 // The promise is settled once and never rejects: every hook of a worker awaits
@@ -719,8 +796,8 @@ async function resolveWorkerPolicy($: EngineInterface): Promise<WorkerPolicy | n
   const ran = await $.process.run(['sh', '-c', ANCESTRY_SCRIPT])
   const identity = teammateIdentity(ran.stdout)
   if (!identity) return null
-  const names = await $.store.get(`${STORE_WORKERS_PREFIX}${identity.parentSessionId}`)
-  if (!Array.isArray(names) || !names.includes(identity.name)) return null
+  const record = readWorkerRecord(await $.store.get(`${STORE_WORKERS_PREFIX}${identity.parentSessionId}`))
+  if (!record?.names.includes(identity.name)) return null
   live.identity = identity
   return loadPolicy($)
 }
@@ -781,6 +858,7 @@ type LoadedPlan = { items: TaskItem[]; text: string } | { error: string }
 // The plan file as it stands on disk: the person may edit it between ticks,
 // so every dispatch reads it again rather than trusting the state.
 async function readPlan($: EngineInterface, task: string): Promise<LoadedPlan> {
+  if (!isTaskName(task)) return { error: `"${task}" is not a plan name: a plan is named by its file in ${TASKS_DIR}/, without a path` }
   const path = taskFilePath(await $.session.root(), task)
   if (!(await $.fs.exists(path))) return { error: `no plan file at ${TASKS_DIR}/${task}.md (write one with the fleet task-plan skill)` }
   let text: string
@@ -798,7 +876,7 @@ async function readPlan($: EngineInterface, task: string): Promise<LoadedPlan> {
 // Changes the marks of `ids` in the plan file and in the state; a file that
 // cannot be read or written is noted, and the state still follows.
 async function writeMarks($: EngineInterface, task: string, ids: readonly string[], status: TaskStatus): Promise<void> {
-  if (!ids.length) return
+  if (!ids.length || !isTaskName(task)) return
   try {
     const path = taskFilePath(await $.session.root(), task)
     const text = await $.fs.read(path)
@@ -817,21 +895,28 @@ async function listPlans($: EngineInterface): Promise<string> {
   return `Task plans: ${names.join(', ')}. Run /fleet plan <name> to list one.`
 }
 
+async function showPlan($: EngineInterface, task: string, items: TaskItem[]): Promise<void> {
+  await update($, taskItems, () => items)
+  await update($, view, (v: FleetView): FleetView => ({ ...v, tab: 'tasks', taskName: task }))
+  openPaneQuietly($)
+}
+
 async function loadPlan($: EngineInterface, task?: string): Promise<string> {
   if (!task) return listPlans($)
   const loaded = await readPlan($, task)
   if ('error' in loaded) return `Could not read plan ${task}: ${loaded.error}`
-  await update($, taskItems, () => loaded.items)
-  await update($, view, (v: FleetView): FleetView => ({ ...v, tab: 'tasks', taskName: task }))
-  openPaneQuietly($)
+  await showPlan($, task, loaded.items)
   const open = loaded.items.filter(i => i.status === 'pending' || i.status === 'in_progress').length
   return `${task}: ${loaded.items.length} item(s), ${open} open. Press g in the Fleet pane or run /fleet run ${task}.`
 }
 
+// A run starts from the plan as read now, never from the items another plan left in the pane.
 async function startRun($: EngineInterface, task: string, model?: string): Promise<string> {
-  const loaded = await loadPlan($, task)
-  if (!(await read($, taskItems)).length) return loaded
+  const loaded = await readPlan($, task)
+  if ('error' in loaded) return `Could not read plan ${task}: ${loaded.error}`
   if (await read($, run)) return `A run is already going; stop its workers or wait for it to end before starting ${task}.`
+  await showPlan($, task, loaded.items)
+  live.planError = null
   await update($, run, () => ({ task, model, units: {}, running: [], finished: [] }))
   await note($, `run ${task} started`)
   const halted = await advanceRun($)
@@ -849,12 +934,10 @@ async function advanceRun($: EngineInterface): Promise<string | null> {
     if (!current) return null
     if (current.halted) return endIfHalted($)
     const loaded = await readPlan($, current.task)
-    if ('error' in loaded) {
-      await note($, `plan ${current.task}: ${loaded.error}`)
-      return null
-    }
+    if ('error' in loaded) return planUnreadable($, current, loaded.error)
+    live.planError = null
     await update($, taskItems, () => loaded.items)
-    const plan = readyUnits(loaded.items, current.running)
+    const plan = readyUnits(loaded.items, current.running, current.finished)
     if (plan.done) {
       await note($, `run ${current.task} complete`)
       $.ui.toast(`Fleet: run ${current.task} complete`)
@@ -862,8 +945,7 @@ async function advanceRun($: EngineInterface): Promise<string | null> {
       return null
     }
     if (!plan.units.length && !current.running.length) {
-      const reason = plan.waiting.length ? `${plan.waiting.join(', ')} wait on items that are not done` : 'no item is ready'
-      await update($, run, r => (r ? { ...r, halted: r.halted ?? reason } : r))
+      await update($, run, r => (r ? { ...r, halted: r.halted ?? haltReason(plan) } : r))
       return endIfHalted($)
     }
     const room = live.maxWorkers - liveCount(await read($, workers))
@@ -888,6 +970,19 @@ async function advanceRun($: EngineInterface): Promise<string | null> {
   }
 }
 
+// A plan that cannot be read while workers still hold items is noted once and
+// read again at the next tick (the person may be editing it); with nothing
+// running there is nothing to wait for, and the run stops.
+async function planUnreadable($: EngineInterface, current: RunState, error: string): Promise<string | null> {
+  if (current.running.length > 0) {
+    if (live.planError !== error) await note($, `plan ${current.task}: ${error}`)
+    live.planError = error
+    return null
+  }
+  await update($, run, r => (r ? { ...r, halted: r.halted ?? `the plan cannot be read: ${error}` } : r))
+  return endIfHalted($)
+}
+
 // A halted run dispatches nothing more and ends once no unit is running.
 async function endIfHalted($: EngineInterface): Promise<string | null> {
   const current = await read($, run)
@@ -904,12 +999,18 @@ async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const [ws, v, lines, pass, current, items, now] = await Promise.all([read($, workers), read($, view), read($, log), read($, relay), read($, run), read($, taskItems), $.clock.now()])
   const data = { workers: ws, view: v, log: lines, relay: pass, run: current, taskItems: items, maxWorkers: live.maxWorkers, bodyColumns: e.props.bodyColumns, now }
   return paneTree($.ui.resolve(e), data, {
-    patchView: patch => void update($, view, (cur: FleetView): FleetView => ({ ...cur, ...patch })),
-    spawnNew: () => void spawnManual($, NEW_WORKER_BASE),
-    send: (name, text) => void sendTo($, name, text),
-    stop: name => void stopWorker($, name),
-    setRelay: on => void setRelay($, on),
-    startRun: task => void startRun($, task),
-    close: () => void $.ui.close({ id: PANE }),
+    patchView: patch => update($, view, (cur: FleetView): FleetView => ({ ...cur, ...patch })),
+    spawnNew: () => answerPress($, spawnManual($, NEW_WORKER_BASE).then(outcome => outcome.text)),
+    send: (name, text) => answerPress($, sendTo($, name, text)),
+    stop: name => answerPress($, stopWorker($, name)),
+    setRelay: on => setRelay($, on),
+    startRun: task => answerPress($, startRun($, task)),
+    close: () => $.ui.close({ id: PANE }),
   })
+}
+
+// A pane press has no chat row for the command's answer, so it shows as a
+// toast; a command that threw goes to the status line.
+function answerPress($: EngineInterface, work: Promise<string>): Promise<void> {
+  return work.then(text => $.ui.toast(truncate(text, PANE_ANSWER_TEXT)), report($))
 }

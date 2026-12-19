@@ -50,3 +50,47 @@ test('the policy denies other MCP servers and denied commands, and lets the rest
   expect(policyDenial('Bash', { command: 'git log -1' }, policy)).toBeNull()
   expect(policyDenial('Edit', { file_path: 'a.ts' }, policy)).toBeNull()
 })
+
+const DEFAULT_DENIED = ['git stash', 'git reset', 'git clean', 'git checkout --', 'git checkout .', 'git checkout -f', 'git checkout --force', 'git switch --discard-changes', 'git switch -f', 'git switch --force', 'git restore']
+
+test('a denied command is found behind what hides it', () => {
+  const hidden: [string, string][] = [
+    ['true & git stash', 'git stash'],
+    ['(git stash)', 'git stash'],
+    ['{ git stash; }', 'git stash'],
+    ['echo $(git stash)', 'git stash'],
+    ['echo `git reset --hard`', 'git reset'],
+    ['echo "$(git stash)"', 'git stash'],
+    ['sudo git reset --hard', 'git reset'],
+    ['sudo -u root git reset --hard', 'git reset'],
+    ['env GIT_DIR=x git clean -fd', 'git clean'],
+    ['command git stash', 'git stash'],
+    ['time git stash', 'git stash'],
+    ['xargs git restore', 'git restore'],
+    ['if true; then git stash; fi', 'git stash'],
+    ['bash -c "git stash"', 'git stash'],
+    ["sh -lc 'npm test && git clean -fd'", 'git clean'],
+    ['eval git stash', 'git stash'],
+  ]
+  for (const [command, entry] of hidden) expect(`${command} -> ${deniedCommand(command, DEFAULT_DENIED)}`).toBe(`${command} -> ${entry}`)
+})
+
+test('a command that only names a denied one is let through', () => {
+  for (const command of ['echo "git stash is denied"', 'git commit -m "fix: git reset handling"', "grep 'git stash' README.md", 'git -c user.name=x commit -m ok', 'cat docs/git-clean.md']) {
+    expect(`${command} -> ${deniedCommand(command, DEFAULT_DENIED)}`).toBe(`${command} -> null`)
+  }
+})
+
+test('the default list refuses the forms that discard work and leaves branches alone', () => {
+  const discarding: [string, string][] = [
+    ['git checkout -- src/a.ts', 'git checkout --'],
+    ['git checkout .', 'git checkout .'],
+    ['git checkout -f main', 'git checkout -f'],
+    ['git checkout --force main', 'git checkout --force'],
+    ['git switch --discard-changes main', 'git switch --discard-changes'],
+    ['git switch -f main', 'git switch -f'],
+    ['git restore --staged a.ts', 'git restore'],
+  ]
+  for (const [command, entry] of discarding) expect(`${command} -> ${deniedCommand(command, DEFAULT_DENIED)}`).toBe(`${command} -> ${entry}`)
+  for (const command of ['git checkout -b feature', 'git switch feature', 'git status', 'git diff --stat']) expect(deniedCommand(command, DEFAULT_DENIED)).toBeNull()
+})

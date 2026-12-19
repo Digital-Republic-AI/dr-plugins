@@ -41,8 +41,15 @@ export function planBrief(task: string, items: readonly TaskItem[], agent: strin
     .join('\n')
 }
 
+// A report opens with the word in capitals, alone: `DONE T1 ...` is one,
+// `Done reading the plan` and `DONEC` are not. Markdown around the word
+// (`**DONE**`, `> DONE`) is let through.
+const REPORT_LEAD = /^[\s*_#>`]+/
+const WORD_CHARACTER = /[A-Za-z0-9]/
+
 export function isReport(text: string, prefix = DONE_PREFIX): boolean {
-  return text.trimStart().toUpperCase().startsWith(prefix)
+  const body = text.replace(REPORT_LEAD, '')
+  return body.startsWith(prefix) && !WORD_CHARACTER.test(body.charAt(prefix.length))
 }
 
 export function manualTask(name: string): WorkerTask {

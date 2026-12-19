@@ -12,7 +12,20 @@ const GIT = 'git'
 // Global git options that take the next word as their value.
 const GIT_OPTIONS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace']
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
-const COMMAND_SEPARATORS = /&&|\|\||;|\||\n/
+// Characters that end one command and start another outside quotes: lists,
+// pipes, background jobs, subshells, groups and command substitutions.
+const COMMAND_BREAKS = ';|&\n(){}`'
+const QUOTES = `'"`
+const DOUBLE_QUOTE = '"'
+const WHITESPACE = /\s/
+// Words that run the command written after them.
+const WRAPPERS = ['sudo', 'doas', 'env', 'command', 'builtin', 'exec', 'time', 'nohup', 'nice', 'xargs', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!']
+// Shells run the text given to `-c` (`-lc`, ...), and `eval` runs its arguments.
+const SHELLS = ['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']
+const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c$/
+const EVAL = 'eval'
+// Where a command substitution opens inside a double-quoted word.
+const SUBSTITUTION = /\$\(|`/
 // Tools that reach an MCP server named in their input rather than in their name.
 const MCP_RESOURCE_TOOLS = ['ListMcpResourcesTool', 'ReadMcpResourceTool']
 
@@ -59,26 +72,86 @@ export function mcpServerOf(tool: string): string | null {
   return server || null
 }
 
-// Answers the denied entry a shell command runs, if any. Each segment of a
-// compound command is checked; git global options (`git -C dir stash`) are
-// skipped, and an entry's extra words (`git checkout --`) must all appear.
+// One word of a shell command; a quoted run (`"git stash"`) is one word.
+type Word = { text: string; hasDoubleQuotes: boolean }
+
+// The commands of a shell line, each as its words. Text inside quotes neither
+// splits a word nor ends a command.
+function commandsOf(line: string): Word[][] {
+  const commands: Word[][] = [[]]
+  let word: Word | undefined
+  let quote = ''
+  const close = (current: Word | undefined): undefined => {
+    if (current) commands[commands.length - 1]?.push(current)
+    return undefined
+  }
+  for (const char of line) {
+    if (quote) {
+      if (char === quote) quote = ''
+      else if (word) word = { ...word, text: word.text + char }
+    } else if (QUOTES.includes(char)) {
+      quote = char
+      word = { text: word?.text ?? '', hasDoubleQuotes: (word?.hasDoubleQuotes ?? false) || char === DOUBLE_QUOTE }
+    } else if (COMMAND_BREAKS.includes(char)) {
+      word = close(word)
+      commands.push([])
+    } else if (WHITESPACE.test(char)) {
+      word = close(word)
+    } else {
+      word = { text: (word?.text ?? '') + char, hasDoubleQuotes: word?.hasDoubleQuotes ?? false }
+    }
+  }
+  close(word)
+  return commands.filter(command => command.length > 0)
+}
+
+// Answers the denied entry a shell command runs, if any. Every command of the
+// line is checked: after `&&`, `;`, `|`, `&`, in a subshell, a group or a
+// command substitution, behind an env assignment or a word that runs what
+// follows it (`sudo`, `env`, `xargs`, `if`), and in the text handed to a
+// shell (`bash -c "..."`, `eval`). A command that only names a denied one in
+// a string (`echo "git stash"`) is let through. Git global options
+// (`git -C dir stash`) are skipped, and an entry's extra words
+// (`git checkout --`) must all appear.
 export function deniedCommand(command: string, denied: readonly string[]): string | null {
-  for (const segment of command.split(COMMAND_SEPARATORS)) {
-    const words = segment.trim().split(/\s+/).filter(Boolean)
-    while (words[0] && ENV_ASSIGNMENT.test(words[0])) words.shift()
-    const hit = denied.find(entry => matches(words, entry.trim().split(/\s+/)))
+  for (const words of commandsOf(command)) {
+    const texts = withoutAssignments(words.map(word => word.text))
+    const hit = denied.find(entry => runs(texts, entry.trim().split(/\s+/).filter(Boolean))) ?? scriptDenial(words, texts, denied)
     if (hit) return hit
   }
   return null
 }
 
-function matches(words: readonly string[], entry: readonly string[]): boolean {
-  if (!words.length || !entry.length) return false
-  if (basename(words[0]!) !== entry[0]) return false
+function withoutAssignments(texts: readonly string[]): string[] {
+  const first = texts.findIndex(text => !ENV_ASSIGNMENT.test(text))
+  return first < 0 ? [] : texts.slice(first)
+}
+
+function runs(texts: readonly string[], entry: readonly string[]): boolean {
+  if (!texts.length || !entry.length) return false
+  if (!WRAPPERS.includes(basename(texts[0]!))) return startsWith(texts, entry)
+  return texts.some((_, at) => at > 0 && startsWith(texts.slice(at), entry))
+}
+
+function startsWith(texts: readonly string[], entry: readonly string[]): boolean {
+  if (basename(texts[0] ?? '') !== entry[0]) return false
   if (entry.length === 1) return true
-  if (entry[0] !== GIT) return entry.every((w, i) => words[i] === w)
-  const args = gitArgs(words)
-  return args[0] === entry[1] && entry.slice(2).every(w => args.slice(1).includes(w))
+  if (entry[0] !== GIT) return entry.every((w, i) => texts[i] === w)
+  const [subcommand, ...rest] = gitArgs(texts)
+  return subcommand === entry[1] && entry.slice(2).every(w => rest.includes(w))
+}
+
+// The denied entry in the text a command hands to a shell: the argument of
+// `-c`, what follows `eval`, and a substitution inside double quotes.
+function scriptDenial(words: readonly Word[], texts: readonly string[], denied: readonly string[]): string | null {
+  const shellScripts = texts.flatMap((text, at) => (SHELL_COMMAND_FLAG.test(text) && texts.slice(0, at).some(t => SHELLS.includes(basename(t))) ? [texts[at + 1] ?? ''] : []))
+  const evalScripts = texts.includes(EVAL) ? [texts.slice(texts.indexOf(EVAL) + 1).join(' ')] : []
+  const substitutions = words.filter(word => word.hasDoubleQuotes).flatMap(word => word.text.split(SUBSTITUTION).slice(1))
+  for (const script of [...shellScripts, ...evalScripts, ...substitutions]) {
+    const hit = deniedCommand(script, denied)
+    if (hit) return hit
+  }
+  return null
 }
 
 function gitArgs(words: readonly string[]): string[] {

@@ -7,6 +7,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+### Changed
+
+- A report is a message that opens with `DONE` (or `BLOCKED`) in capitals, as the worker brief
+  asks. A progress line such as "Done reading the plan" used to mark the item `[x]` and dispatch
+  the items that waited on it.
+- The fleet keeps in the pane only the messages of the workers it started. A teammate the lead
+  model started itself still shows in the pane, and its messages now always reach the lead model;
+  a teammate the fleet does not know is left alone; inside a worker, a message from another
+  worker is no longer taken from it.
+- `/fleet send` sends its text as written. Line breaks and indentation used to become single
+  spaces.
+- The pane's `k` stops the selected worker on the second press; the first one asks.
+- Default worker policy: besides `git checkout --`, the forms of `git checkout` and `git switch`
+  that discard work are denied (`.`, `-f`, `--force`, `--discard-changes`). A project policy file
+  is read as before.
+- Store: a lead's record of its workers carries the time of its last spawn. Records older than 30
+  days are dropped with their labels when a lead session starts; a record an earlier version
+  wrote starts aging from the first start on this version.
+
+### Fixed
+
+- A run always ends. It used to stay open forever, refusing every later `/fleet run`, when its
+  only worker was stopped, when a worker ended without a report (a crash, a closed pane) and when
+  `/fleet run` named a plan that could not be read while another plan was loaded in the pane.
+  A worker that ends without a report now gives its items back after a few seconds, and a plan
+  that cannot be read stops the run once no worker holds an item.
+- Stopping a worker of a run no longer hands its item to a new worker while other workers of the
+  run are live: the item waits for the next `run`, as documented.
+- Stopping a worker after its `DONE` no longer turns its completed items back to `[ ]`, and
+  stopping a worker that already ended no longer fails on `TaskStop`.
+- Worker guard: a denied command is found after `&`, in a subshell, a group or a command
+  substitution, behind `sudo`, `env`, `xargs`, `time` or a shell keyword, and in the text given to
+  `bash -c` or `eval`. Inside a worker, a guard that fails before deciding refuses the call
+  instead of letting it through.
+- `/fleet plan` and `/fleet run` refuse a name that is a path (`../../x`), which used to read, and
+  write marks to, a file outside `.claude/fleet/tasks/`.
+- Pane buttons show their command's answer as a toast. A refused spawn or a run that could not
+  start used to show nothing, and a failed poll tick is now reported on the status line.
+- A worker session no longer runs the lead's bookkeeping (preferences, roster, poll) at its start.
+- The test files type-check against the current engine types again, so
+  `claude plugin validate plugins/fleet --strict` passes.
+
 ## [0.2.0] - 2026-11-01
 
 The fleet no longer depends on the WiseWork `workforce` MCP server or on the `dr` plugin: the

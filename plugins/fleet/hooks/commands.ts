@@ -15,15 +15,19 @@ export type Command =
   // Words the subcommands do not read: a plain request for the interpreter.
   | { kind: 'natural'; text: string }
 
-type Words = { first?: string; rest: string[]; model?: string; type?: string }
+type Words = { first?: string; rest: string[]; model?: string; type?: string; text?: string }
 
 // One row per subcommand: `form` is the syntax shown in HELP and in the usage
 // error, `parse` answers undefined when the words do not fit the form. A row
 // without `summary` stays out of HELP. A row with `takesModel` (`takesType`)
 // reads the `--model <value>` (`--type <value>`) pair from anywhere after its verb.
-type Subcommand = { verb: string; form: string; summary?: string; takesModel?: true; takesType?: true; parse: (words: Words) => Command | undefined }
+// A row with `takesText` gets what follows its first word as written, line
+// breaks and indentation included.
+type Subcommand = { verb: string; form: string; summary?: string; takesModel?: true; takesType?: true; takesText?: true; parse: (words: Words) => Command | undefined }
 
 const HELP_GAP = 2
+// The verb and the first word after it, with the space that follows them.
+const VERB_AND_FIRST_WORD = /^\S+\s+\S+\s*/
 
 const SUBCOMMANDS: readonly Subcommand[] = [
   { verb: 'open', form: '', summary: 'open the status pane', parse: () => ({ kind: 'open' }) },
@@ -39,10 +43,8 @@ const SUBCOMMANDS: readonly Subcommand[] = [
     verb: 'send',
     form: 'send <name> <text>',
     summary: 'message a worker',
-    parse: ({ first, rest }) => {
-      const text = rest.join(' ')
-      return first && text ? { kind: 'send', name: first, text } : undefined
-    },
+    takesText: true,
+    parse: ({ first, text }) => (first && text ? { kind: 'send', name: first, text } : undefined),
   },
   { verb: 'stop', form: 'stop <name>', summary: 'stop a worker', parse: ({ first }) => (first ? { kind: 'stop', name: first } : undefined) },
   {
@@ -86,7 +88,8 @@ export function parseCommand(args: string): Command {
   const type = sub.takesType ? takeFlag(model.words, TYPE_FLAG) : { words: model.words }
   if (!type) return usage(sub.form)
   const [first, ...rest] = type.words
-  return sub.parse({ first, rest, model: model.value, type: type.value }) ?? usage(sub.form)
+  const text = sub.takesText ? args.trim().replace(VERB_AND_FIRST_WORD, '') : undefined
+  return sub.parse({ first, rest, model: model.value, type: type.value, text }) ?? usage(sub.form)
 }
 
 // Answers undefined when the flag has no value after it.

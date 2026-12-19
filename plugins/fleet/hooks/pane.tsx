@@ -19,14 +19,15 @@ export type PaneData = {
   now: number
 }
 
+// Each action answers its promise, which a press hands the engine to wait on.
 export type PaneActions = {
-  patchView: (patch: Partial<FleetView>) => void
-  spawnNew: () => void
-  send: (name: string, text: string) => void
-  stop: (name: string) => void
-  setRelay: (on: boolean) => void
-  startRun: (task: string) => void
-  close: () => void
+  patchView: (patch: Partial<FleetView>) => Promise<unknown>
+  spawnNew: () => Promise<unknown>
+  send: (name: string, text: string) => Promise<unknown>
+  stop: (name: string) => Promise<unknown>
+  setRelay: (on: boolean) => Promise<unknown>
+  startRun: (task: string) => Promise<unknown>
+  close: () => Promise<unknown>
 }
 
 type Tab = { parts: PaneParts; data: PaneData; act: PaneActions; width: number }
@@ -37,7 +38,7 @@ export function paneTree(parts: PaneParts, data: PaneData, act: PaneActions) {
   const tab = { parts, data, act, width }
   const { view: v } = data
   const tabButton = (key: FleetView['tab'], hotkey: string, label: string) => (
-    <Button key={`tab-${key}`} plain hotkey={hotkey} label={v.tab === key ? `[${label}]` : ` ${label} `} onPress={() => act.patchView({ tab: key })} />
+    <Button key={`tab-${key}`} plain hotkey={hotkey} label={v.tab === key ? `[${label}]` : ` ${label} `} onPress={() => act.patchView({ tab: key, confirmStop: undefined })} />
   )
   return (
     <Box flexDirection="column">
@@ -63,12 +64,19 @@ function workersTab({ parts, data, act, width }: Tab) {
   const { view: v } = data
   const rows = visibleWorkers(data.workers, MAX_SELECTABLE)
   const selected = rows.find(w => w.name === v.selected)
+  // Stopping takes two presses: the first arms the button for the selected worker.
+  const isStopArmed = selected !== undefined && v.confirmStop === selected.name
+  const pressStop = () => {
+    if (!selected) return undefined
+    if (!isStopArmed) return act.patchView({ confirmStop: selected.name })
+    return Promise.all([act.patchView({ confirmStop: undefined }), act.stop(selected.name)])
+  }
   return (
     <Box flexDirection="column">
       {rows.length === 0 && <Text dimColor>No workers. Press n or run /fleet spawn &lt;name&gt;.</Text>}
       {rows.map((w, i) => (
         <Box key={`row-${w.name}`} flexDirection="row" gap={1}>
-          <Button key={`pick-${w.name}`} plain hotkey={String(i + 1)} label={w.name === v.selected ? `▸${displayName(w)}` : ` ${displayName(w)}`} onPress={() => act.patchView({ selected: w.name, isComposing: false })} />
+          <Button key={`pick-${w.name}`} plain hotkey={String(i + 1)} label={w.name === v.selected ? `▸${displayName(w)}` : ` ${displayName(w)}`} onPress={() => act.patchView({ selected: w.name, isComposing: false, confirmStop: undefined })} />
           <Text dimColor={w.isDone}>
             {statusGlyph(w.status)} {w.status} {elapsed(w.startedAt, data.now)}
           </Text>
@@ -82,16 +90,13 @@ function workersTab({ parts, data, act, width }: Tab) {
           label={`→ ${displayName(selected)}`}
           placeholder="message, Enter sends"
           autoFocus
-          onSubmit={(value: string) => {
-            act.patchView({ isComposing: false })
-            if (value.trim()) act.send(selected.name, value.trim())
-          }}
+          onSubmit={(value: string) => Promise.all([act.patchView({ isComposing: false }), value.trim() ? act.send(selected.name, value.trim()) : undefined])}
         />
       )}
       <Box flexDirection="row" gap={1}>
         <Button key="new" plain hotkey="n" label="n:new" onPress={act.spawnNew} />
-        <Button key="msg" plain hotkey="m" label="m:message" dimColor={!selected} onPress={() => selected && act.patchView({ isComposing: !v.isComposing })} />
-        <Button key="kill" plain hotkey="k" label="k:stop" dimColor={!selected} onPress={() => selected && act.stop(selected.name)} />
+        <Button key="msg" plain hotkey="m" label="m:message" dimColor={!selected} onPress={() => selected && act.patchView({ isComposing: !v.isComposing, confirmStop: undefined })} />
+        <Button key="kill" plain hotkey="k" label={isStopArmed ? `k:stop ${displayName(selected)}? press k again` : 'k:stop'} dimColor={!selected} onPress={pressStop} />
         <Button key="relay" plain hotkey="r" label={data.relay ? 'r:relay on' : 'r:relay off'} onPress={() => act.setRelay(!data.relay)} />
       </Box>
     </Box>

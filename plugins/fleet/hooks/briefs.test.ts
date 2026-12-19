@@ -5,7 +5,14 @@ import { BLOCKED_PREFIX, TASK_TITLE_MAX, isReport, manualBrief, manualTask, plan
 const INSTRUCTIONS = '- Do not commit.\n- Never run git stash.\n'
 
 test('reports are recognised by prefix', () => {
-  expect(isReport('  done T2')).toBe(true)
+  expect(isReport('  DONE T2')).toBe(true)
+  expect(isReport('**DONE** T2 parser written')).toBe(true)
+  expect(isReport('DONE: all green')).toBe(true)
+  // A progress line is not a report, whatever it opens with.
+  expect(isReport('Done reading the plan, starting the parser now')).toBe(false)
+  expect(isReport('done T2')).toBe(false)
+  expect(isReport('DONEC non lorem')).toBe(false)
+  expect(isReport('Blocked on nothing, moving on', 'BLOCKED')).toBe(false)
   expect(isReport('BLOCKED: need creds', 'BLOCKED')).toBe(true)
   expect(isReport('working on it')).toBe(false)
 })
