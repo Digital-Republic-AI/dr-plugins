@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-19
+
+### Changed
+
+- Where the board pane does not open, `/note` and `/note <text>` say why.
+
+### Fixed
+
+- No answer of `/note` goes to the model anymore. `/note lista`, and `/note` where no pane shows,
+  used to put the notes in the conversation, and a hidden line said why the pane did not open.
+- A failure now says what failed (saving, deleting or reading) and why, in place of
+  `[object Object]`.
+- The chat row of `/note` keeps the reason the board did not open, and the row of a failed
+  `/note` or `/note lista` keeps the failure line. Both used to be replaced by the cards.
+- A note written in another session shows in the cards and in the pane after `/note` or
+  `/note lista`, and two sessions writing at the same time no longer lose a note.
+- A failed delete or add from the board's buttons is said in a toast, where it used to pass
+  unnoticed.
+- The `nova` field of the board cuts a note at 2,000 characters, as `/note <text>` does.
+- A deleted note's number is not given to the next note.
+
 ## [0.1.1] - 2026-11-12
 
 ### Fixed
