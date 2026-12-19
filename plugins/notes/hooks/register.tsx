@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Note } from '../types'
 import {
@@ -31,9 +31,15 @@ const STORE_KEY = 'notes'
 const LAST_ID_KEY = 'lastId'
 const MAX_WRITE_ATTEMPTS = 5
 const CARD_COLUMNS = 26
+const CARD_GAP = 1
+// Between a note's text and its details (number, time, delete, project).
+const DETAILS_GAP = 1
+// Drawn on a card's delete button, which keeps the word as its name.
+const DELETE_GLYPH = '✕'
+const DELETE_LABEL = 'apagar'
 const OPENED = 'Quadro de post-its aberto.'
 // Said where the surface draws no pane, or the terminal is too narrow for one.
-const NO_PANE = 'Esta tela não mostra painéis. Use /note lista para ver as notas.'
+const NO_PANE = 'Esta tela não mostra painéis. Use /note para ver as notas.'
 
 // Change the tag when a note's fields change: it declines what an earlier
 // version kept in the session's state.
@@ -103,30 +109,40 @@ async function composeNote($: $, value: string) {
 }
 
 type Parts = ReturnType<EngineInterface['ui']['resolve']>
+type CardLook = { width: number; surface: RenderSurface }
+
+// The note reads larger than its details. The terminal has one text size, so
+// there a heavier weight stands for the larger one.
+const noteTextLook = (surface: RenderSurface) =>
+  surface === 'terminal' ? { weight: 'semibold' as const } : { size: 'heading' as const }
 
 // The post-its as cards, newest first; drawn in the pane and in the chat row.
-function cardGrid(parts: Parts, $: $, notes: readonly Note[], width: number) {
+function cardGrid(parts: Parts, $: $, notes: readonly Note[], look: CardLook) {
   const { Box, Text, Button } = parts
   return (
-    <Box flexDirection="row" flexWrap="wrap" gap={1}>
+    <Box flexDirection="row" flexWrap="wrap" gap={CARD_GAP}>
       {notes.map(note => {
         const color = PALETTE[note.color % PALETTE.length]
         return (
-          <Box key={`note-${note.id}`} flexDirection="column" width={width} borderStyle="round" borderColor={color} backgroundColor={color} paddingX={1}>
-            <Text color={INK} wrap="wrap">
+          <Box key={`note-${note.id}`} flexDirection="column" width={look.width} borderStyle="round" borderColor={color} backgroundColor={color} paddingX={1}>
+            <Text color={INK} wrap="wrap" {...noteTextLook(look.surface)}>
               {note.text}
             </Text>
-            <Box flexDirection="row" justifyContent="space-between">
-              <Text color={INK} dimColor>
-                #{note.id} {stamp(note.createdAt)}
-              </Text>
-              <Button key={`del-${note.id}`} plain label="apagar" onPress={() => reportFailure($, 'remove', removeNote($, note.id))} />
+            <Box flexDirection="column" marginTop={DETAILS_GAP}>
+              <Box flexDirection="row" justifyContent="space-between">
+                <Text color={INK} dimColor size="footnote">
+                  #{note.id} {stamp(note.createdAt)}
+                </Text>
+                <Button key={`del-${note.id}`} plain label={DELETE_LABEL} onPress={() => reportFailure($, 'remove', removeNote($, note.id))}>
+                  {DELETE_GLYPH}
+                </Button>
+              </Box>
+              {note.project && (
+                <Text color={INK} dimColor size="footnote" wrap="truncate-end">
+                  {note.project}
+                </Text>
+              )}
             </Box>
-            {note.project && (
-              <Text color={INK} dimColor wrap="truncate-end">
-                {note.project}
-              </Text>
-            )}
           </Box>
         )
       })}
@@ -139,7 +155,7 @@ export const register: Register = on => {
     await $.command.register({
       name: COMMAND,
       description: 'Anota um post-it, ou abre o quadro sem texto',
-      argumentHint: '[texto | lista | rm <n>]',
+      argumentHint: '[texto | rm <n>]',
     })
     await loadBoard($)
 
@@ -163,8 +179,6 @@ export const register: Register = on => {
       }
       case 'remove':
         return answer((await removeNote($, cmd.id)) ? `Nota #${cmd.id} apagada.` : `Não existe nota #${cmd.id}.`)
-      case 'list':
-        return answer(listText(await loadBoard($)))
       case 'help':
         return answer(HELP)
     }
@@ -199,18 +213,18 @@ export const register: Register = on => {
           />
         )}
         {notes.length === 0 && <Text dimColor>Nenhuma nota ainda. Use /note &lt;texto&gt;.</Text>}
-        {cardGrid(parts, $, notes, width)}
+        {cardGrid(parts, $, notes, { width, surface: e.surface })}
       </Box>
     )
   })
-  // Where no pane shows (the mobile app, a narrow terminal), `/note` and
-  // `/note lista` draw the cards in the chat row instead of plain lines. A
-  // failure keeps its line, and `/note` keeps why the board did not open.
+  // The notes show in one place: the pane, or where none shows (the mobile
+  // app) the chat row of `/note`, as cards instead of plain lines. A failure
+  // keeps its line, and the row keeps why the board did not open.
   on('ui.render', { component: 'CommandOutput', props: { command: COMMAND } }, async ($, e, next) => {
     const cmd = parseNoteArgs(e.props.args)
-    const isBoard = cmd.kind === 'list' || (cmd.kind === 'open' && e.props.text !== OPENED)
+    const isBoard = cmd.kind === 'open' && e.props.text !== OPENED
     if (!isBoard || e.props.isErrored || isFailureText(e.props.text)) return next(e)
-    const notice = cmd.kind === 'open' ? noticeIn(e.props.text) : ''
+    const notice = noticeIn(e.props.text)
     const parts = $.ui.resolve(e)
     const { Box, Text } = parts
     const notes = [...(await read($, board))].reverse()
@@ -222,7 +236,7 @@ export const register: Register = on => {
           {notes.length} {notes.length === 1 ? 'nota' : 'notas'}
         </Text>
         {notes.length === 0 && <Text dimColor>Nenhuma nota ainda. Use /note &lt;texto&gt;.</Text>}
-        {cardGrid(parts, $, notes, width)}
+        {cardGrid(parts, $, notes, { width, surface: e.surface })}
         {notice && (
           <Text dimColor wrap="wrap">
             {notice}

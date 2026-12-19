@@ -11,7 +11,6 @@ export type NoteCommand =
   | { kind: 'open' }
   | { kind: 'add'; text: string }
   | { kind: 'remove'; id: number }
-  | { kind: 'list' }
   | { kind: 'help' }
 
 export function parseNoteArgs(args: string): NoteCommand {
@@ -23,7 +22,8 @@ export function parseNoteArgs(args: string): NoteCommand {
   if ((word === 'rm' || word === 'apagar') && rest.length === 1 && /^#?\d+$/.test(target)) {
     return { kind: 'remove', id: Number(target.replace('#', '')) }
   }
-  if ((word === 'lista' || word === 'list') && rest.length === 0) return { kind: 'list' }
+  // `lista` once listed in the chat beside the pane; the notes now show in one place.
+  if ((word === 'lista' || word === 'list') && rest.length === 0) return { kind: 'open' }
   if ((word === 'ajuda' || word === 'help') && rest.length === 0) return { kind: 'help' }
   return { kind: 'add', text }
 }
@@ -79,7 +79,6 @@ export function listText(notes: readonly Note[]): string {
 export const HELP = [
   '/note <texto>     anota um post-it',
   '/note             abre o quadro de post-its',
-  '/note lista       lista as notas aqui no chat',
   '/note rm <n>      apaga a nota #n',
 ].join('\n')
 
@@ -89,7 +88,6 @@ export const STORE_BUSY = 'outra sessão está gravando as notas, tente de novo'
 const FAILURE_LEAD = 'Não consegui'
 const FAILED_ACTION: Record<NoteCommand['kind'], string> = {
   open: 'ler as notas',
-  list: 'ler as notas',
   add: 'salvar a nota',
   remove: 'apagar a nota',
   help: 'mostrar a ajuda',
