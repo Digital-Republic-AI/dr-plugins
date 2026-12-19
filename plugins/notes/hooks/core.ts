@@ -25,12 +25,20 @@ export function parseNoteArgs(args: string): NoteCommand {
   }
   if ((word === 'lista' || word === 'list') && rest.length === 0) return { kind: 'list' }
   if ((word === 'ajuda' || word === 'help') && rest.length === 0) return { kind: 'help' }
-  return { kind: 'add', text: text.slice(0, MAX_TEXT) }
+  return { kind: 'add', text }
 }
 
-export function makeNote(notes: readonly Note[], text: string, project: string, now: number): Note {
-  const id = notes.reduce((top, n) => Math.max(top, n.id), 0) + 1
-  return { id, text, createdAt: now, color: (id - 1) % PALETTE.length, project }
+// The cut is made here, so the command and the pane's field both get it.
+export function makeNote(id: number, text: string, project: string, now: number): Note {
+  return { id, text: text.slice(0, MAX_TEXT), createdAt: now, color: (id - 1) % PALETTE.length, project }
+}
+
+// The number after the highest one ever given, so a deleted note's number is
+// not given again. `lastId` is what the store remembers; the notes cover a
+// board written before the store kept it.
+export function nextNoteId(notes: readonly Note[], lastId: unknown): number {
+  const remembered = typeof lastId === 'number' && Number.isInteger(lastId) ? lastId : 0
+  return notes.reduce((top, n) => Math.max(top, n.id), remembered) + 1
 }
 
 // Keeps only well-formed notes from what the store held.
@@ -74,3 +82,41 @@ export const HELP = [
   '/note lista       lista as notas aqui no chat',
   '/note rm <n>      apaga a nota #n',
 ].join('\n')
+
+// Thrown when every attempt to write lost to another session's write.
+export const STORE_BUSY = 'outra sessão está gravando as notas, tente de novo'
+
+const FAILURE_LEAD = 'Não consegui'
+const FAILED_ACTION: Record<NoteCommand['kind'], string> = {
+  open: 'ler as notas',
+  list: 'ler as notas',
+  add: 'salvar a nota',
+  remove: 'apagar a nota',
+  help: 'mostrar a ajuda',
+}
+
+export function failureText(kind: NoteCommand['kind'], reason: string): string {
+  return `${FAILURE_LEAD} ${FAILED_ACTION[kind]}: ${reason}`
+}
+
+// A list starts with `#` or the empty-board line, so the lead tells a failure apart.
+export function isFailureText(text: string): boolean {
+  return text.startsWith(FAILURE_LEAD)
+}
+
+export function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+const NOTICE_LEAD = 'O quadro não aparece nesta tela'
+
+// Closes the answer of `/note` where no pane shows, after the list of notes.
+export function boardNotice(reason: string): string {
+  return `${NOTICE_LEAD}, então as notas estão listadas aqui. Motivo: ${reason}`
+}
+
+// The notice an answer of `/note` ends with, or '' when it has none.
+export function noticeIn(text: string): string {
+  const start = text.lastIndexOf(NOTICE_LEAD)
+  return start < 0 ? '' : text.slice(start)
+}

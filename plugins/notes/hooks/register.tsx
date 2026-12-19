@@ -2,11 +2,34 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Note } from '../types'
-import { HELP, INK, MAX_NOTES, PALETTE, listText, makeNote, parseNoteArgs, projectName, readNotes, stamp } from './core'
+import {
+  HELP,
+  INK,
+  MAX_NOTES,
+  PALETTE,
+  STORE_BUSY,
+  boardNotice,
+  failureText,
+  isFailureText,
+  listText,
+  makeNote,
+  nextNoteId,
+  noticeIn,
+  parseNoteArgs,
+  projectName,
+  readNotes,
+  reasonOf,
+  stamp,
+} from './core'
+import type { NoteCommand } from './core'
 
 const PANE = 'notes-board'
 const COMMAND = 'note'
 const STORE_KEY = 'notes'
+// The highest note number ever given. Its own key, so the notes stay the list
+// an earlier version of the plugin reads.
+const LAST_ID_KEY = 'lastId'
+const MAX_WRITE_ATTEMPTS = 5
 const CARD_COLUMNS = 26
 const OPENED = 'Quadro de post-its aberto.'
 // Said where the surface draws no pane, or the terminal is too narrow for one.
@@ -21,25 +44,62 @@ type $ = EngineInterface
 
 const openBoard = ($: $) => $.ui.open({ id: PANE, title: 'Post-its' })
 
+// `text` is for the person alone: no answer of `/note` goes in a request.
+const answer = (text: string) => ({ text, isTextDisplayOnly: true as const })
+
 // The store is the source of truth across sessions; the atom redraws the pane.
-async function save($: $, notes: Note[]) {
-  await $.store.set(STORE_KEY, notes)
-  await update($, board, () => notes)
+const publish = ($: $, notes: Note[]) => update($, board, () => notes)
+
+// Another session may have written since this one last read.
+async function loadBoard($: $): Promise<Note[]> {
+  const notes = readNotes(await $.store.get(STORE_KEY))
+  await publish($, notes)
+  return notes
+}
+
+// Sessions share the store: a write lands only on the version it read, and is
+// made again from what the other session left.
+async function rewrite<T>($: $, key: string, change: (stored: unknown) => T): Promise<T> {
+  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+    const held = await $.store.get(key, { isVersioned: true })
+    const value = change(held.value)
+    const { isSet } = await $.store.set(key, value, { ifVersion: held.version })
+    if (isSet) return value
+  }
+  throw new Error(STORE_BUSY)
+}
+
+async function reserveId($: $): Promise<number> {
+  const notes = readNotes(await $.store.get(STORE_KEY))
+  return rewrite($, LAST_ID_KEY, lastId => nextNoteId(notes, lastId))
 }
 
 async function addNote($: $, text: string): Promise<Note> {
-  const notes = readNotes(await $.store.get(STORE_KEY))
-  const note = makeNote(notes, text, projectName(await $.session.root()), Date.now())
-  await save($, [...notes, note].slice(-MAX_NOTES))
+  const note = makeNote(await reserveId($), text, projectName(await $.session.root()), Date.now())
+  await publish($, await rewrite($, STORE_KEY, stored => [...readNotes(stored), note].slice(-MAX_NOTES)))
   return note
 }
 
 async function removeNote($: $, id: number): Promise<boolean> {
-  const notes = readNotes(await $.store.get(STORE_KEY))
-  const kept = notes.filter(n => n.id !== id)
-  if (kept.length === notes.length) return false
-  await save($, kept)
+  const notes = await loadBoard($)
+  if (!notes.some(n => n.id === id)) return false
+  await publish($, await rewrite($, STORE_KEY, stored => readNotes(stored).filter(n => n.id !== id)))
   return true
+}
+
+// A press has no chat row to answer in, so a failed write is said in a toast.
+async function reportFailure($: $, kind: NoteCommand['kind'], work: Promise<unknown>) {
+  try {
+    await work
+  } catch (error) {
+    $.ui.toast(failureText(kind, reasonOf(error)))
+  }
+}
+
+async function composeNote($: $, value: string) {
+  await update($, view, s => ({ ...s, isComposing: false }))
+  const text = value.trim()
+  if (text) await addNote($, text)
 }
 
 type Parts = ReturnType<EngineInterface['ui']['resolve']>
@@ -60,7 +120,7 @@ function cardGrid(parts: Parts, $: $, notes: readonly Note[], width: number) {
               <Text color={INK} dimColor>
                 #{note.id} {stamp(note.createdAt)}
               </Text>
-              <Button key={`del-${note.id}`} plain label="apagar" onPress={() => void removeNote($, note.id)} />
+              <Button key={`del-${note.id}`} plain label="apagar" onPress={() => reportFailure($, 'remove', removeNote($, note.id))} />
             </Box>
             {note.project && (
               <Text color={INK} dimColor wrap="truncate-end">
@@ -81,8 +141,7 @@ export const register: Register = on => {
       description: 'Anota um post-it, ou abre o quadro sem texto',
       argumentHint: '[texto | lista | rm <n>]',
     })
-    const stored = readNotes(await $.store.get(STORE_KEY))
-    await update($, board, () => stored)
+    await loadBoard($)
 
     return next(e)
   })
@@ -91,31 +150,25 @@ export const register: Register = on => {
     const cmd = parseNoteArgs(e.args)
     switch (cmd.kind) {
       case 'open': {
+        const notes = await loadBoard($)
         const opened = await openBoard($)
-        if (opened.isPlaced) return { text: OPENED }
-        const list = listText(readNotes(await $.store.get(STORE_KEY)))
-        return {
-          text: `${list}\n\nO quadro não aparece nesta tela, então as notas estão listadas aqui. Motivo: ${opened.reason}`,
-          context: [`notes: the board pane was not placed: ${opened.reason}`],
-        }
+        if (opened.isPlaced) return answer(OPENED)
+        return answer(`${listText(notes)}\n\n${boardNotice(opened.reason)}`)
       }
       case 'add': {
         const note = await addNote($, cmd.text)
         const opened = await openBoard($)
-        if (opened.isPlaced) return { text: `Nota #${note.id} anotada.` }
-        return {
-          text: `Nota #${note.id} anotada. ${NO_PANE} Motivo: ${opened.reason}`,
-          context: [`notes: the board pane was not placed: ${opened.reason}`],
-        }
+        if (opened.isPlaced) return answer(`Nota #${note.id} anotada.`)
+        return answer(`Nota #${note.id} anotada. ${NO_PANE} Motivo: ${opened.reason}`)
       }
       case 'remove':
-        return { text: (await removeNote($, cmd.id)) ? `Nota #${cmd.id} apagada.` : `Não existe nota #${cmd.id}.` }
+        return answer((await removeNote($, cmd.id)) ? `Nota #${cmd.id} apagada.` : `Não existe nota #${cmd.id}.`)
       case 'list':
-        return { text: listText(readNotes(await $.store.get(STORE_KEY))) }
+        return answer(listText(await loadBoard($)))
       case 'help':
-        return { text: HELP }
+        return answer(HELP)
     }
-  }).catch(($, e, next) => ({ text: `Não consegui salvar a nota: ${String(next.error)}` }))
+  }).catch(($, e, next) => answer(failureText(parseNoteArgs(e.args).kind, next.error.message ?? next.error.kind)))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const parts = $.ui.resolve(e)
@@ -133,7 +186,7 @@ export const register: Register = on => {
             {notes.length} {notes.length === 1 ? 'nota' : 'notas'}
           </Text>
           {Input && (
-            <Button key="new" plain hotkey="n" label={v.isComposing ? 'cancelar' : 'nova'} onPress={() => void update($, view, s => ({ ...s, isComposing: !s.isComposing }))} />
+            <Button key="new" plain hotkey="n" label={v.isComposing ? 'cancelar' : 'nova'} onPress={() => update($, view, s => ({ ...s, isComposing: !s.isComposing }))} />
           )}
         </Box>
         {v.isComposing && Input && (
@@ -142,11 +195,7 @@ export const register: Register = on => {
             placeholder="Escreva a nota e tecle Enter"
             submitLabel="Anotar"
             autoFocus
-            onSubmit={(value: string) => {
-              void update($, view, s => ({ ...s, isComposing: false }))
-              const text = value.trim()
-              if (text) void addNote($, text)
-            }}
+            onSubmit={(value: string) => reportFailure($, 'add', composeNote($, value))}
           />
         )}
         {notes.length === 0 && <Text dimColor>Nenhuma nota ainda. Use /note &lt;texto&gt;.</Text>}
@@ -155,11 +204,13 @@ export const register: Register = on => {
     )
   })
   // Where no pane shows (the mobile app, a narrow terminal), `/note` and
-  // `/note lista` draw the cards in the chat row instead of plain lines.
+  // `/note lista` draw the cards in the chat row instead of plain lines. A
+  // failure keeps its line, and `/note` keeps why the board did not open.
   on('ui.render', { component: 'CommandOutput', props: { command: COMMAND } }, async ($, e, next) => {
     const cmd = parseNoteArgs(e.props.args)
     const isBoard = cmd.kind === 'list' || (cmd.kind === 'open' && e.props.text !== OPENED)
-    if (!isBoard || e.props.isErrored) return next(e)
+    if (!isBoard || e.props.isErrored || isFailureText(e.props.text)) return next(e)
+    const notice = cmd.kind === 'open' ? noticeIn(e.props.text) : ''
     const parts = $.ui.resolve(e)
     const { Box, Text } = parts
     const notes = [...(await read($, board))].reverse()
@@ -172,6 +223,11 @@ export const register: Register = on => {
         </Text>
         {notes.length === 0 && <Text dimColor>Nenhuma nota ainda. Use /note &lt;texto&gt;.</Text>}
         {cardGrid(parts, $, notes, width)}
+        {notice && (
+          <Text dimColor wrap="wrap">
+            {notice}
+          </Text>
+        )}
       </Box>
     )
   })

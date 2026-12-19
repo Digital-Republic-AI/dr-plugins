@@ -4,7 +4,7 @@ English | [Português](README.pt-BR.md)
 
 Digital Republic's marketplace of Claude Code plugins and skills. Each entry covers one recurring part of software work, such as specifying a change, documenting an architecture, running parallel workers, publishing a site or collecting decisions. They install separately, so you only add what you use.
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-19
 
 ## Installation
 
@@ -21,7 +21,7 @@ Restart Claude Code after installing a plugin. Skills distributed on their own (
 |---|---|---|---|
 | [spek](plugins/spek/) | Plugin | 0.6.0 | Spec-driven development that starts from the code you already have |
 | [fleet](plugins/fleet/) | Plugin | 0.2.0 | A lead session that runs worker Claude Code teammates in split panes |
-| [notes](plugins/notes/) | Plugin | 0.1.1 | Post-it notes from `/note <text>`, shown on a board in a side pane |
+| [notes](plugins/notes/) | Plugin | 0.1.2 | Post-it notes from `/note <text>`, shown on a board in a side pane |
 | [c4-codebase](skills/c4-codebase/) | Skill | 1.0.0 | Architecture documentation and a C4 model reverse-engineered from a repository |
 | [tsc-report](skills/tsc-report/) | Skill | 1.0.0 | TypeScript type check with grouped reports and a recommended first action |
 | [brainstorm-ideias](skills/brainstorm-ideias/) | Skill | 1.0.0 | Ideation sessions backed by 40+ documented methods |
@@ -132,3 +132,4 @@ How the repository is organized and how to release a new version is in [CONTRIBU
 - Updated: 2026-11-12 - Added the notes plugin 0.1.0
 - Updated: 2026-12-06 - Added the git-tidy skill 1.0.0
 - Updated: 2026-12-07 - git-tidy updated to 1.1.0: space taken by each item and space freed by each removal
+- Updated: 2026-12-19 - notes updated to 0.1.2: notes no longer reach the model, clearer failures, board shared safely between sessions
