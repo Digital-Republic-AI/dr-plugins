@@ -17,6 +17,9 @@ export const TASK_LINE = /^(\s*[-*]\s+\[)([ ~xX-])(\]\s+)([A-Za-z][A-Za-z0-9_-]*
 export const TASK_AGENT_TAG = /(?:^|\s)@([A-Za-z0-9][A-Za-z0-9:_-]*)(?=\s|$)/
 export const TASK_NEEDS_TAG = /(?:^|\s)needs:\s*([A-Za-z][A-Za-z0-9_-]*(?:\s*,\s*[A-Za-z][A-Za-z0-9_-]*)*)(?=\s|$)/i
 export const TASK_TITLE_LINE = /^#\s+(.+?)\s*$/m
+// A plan is named by its file in TASKS_DIR, never by a path.
+export const TASK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+export const PARENT_DIR = '..'
 // The glyph the pane draws before a task plan item, per status.
 export const TASK_GLYPHS = { pending: '○', in_progress: '◐', completed: '✓', cancelled: '–' } as const
 // What the worker of a task plan item is called: `task-<id>`.
@@ -32,6 +35,8 @@ export const TOAST_TEXT = 80
 export const LOG_MESSAGE_TEXT = 120
 export const LOG_SENT_TEXT = 100
 export const ERROR_TEXT = 200
+// The answer of a command run from a pane button, shown as a toast.
+export const PANE_ANSWER_TEXT = 200
 
 // Pane layout, in rows and terminal columns.
 export const LOG_ROWS = 6
@@ -50,6 +55,12 @@ export const ENDED_WORKER_TTL_MS = 60 * 60 * 1000
 // Worker guard: the lead records the workers it starts, keyed by its session id,
 // and a worker finds itself there from its own launch flags.
 export const STORE_WORKERS_PREFIX = 'workers:'
+// A lead's record of its workers (and their labels) is dropped once no worker
+// was added to it for this long.
+export const STORE_RECORD_TTL_MS = 30 * 24 * 60 * 60 * 1000
+// How long a run waits on a worker that ended without a report before it
+// gives the worker's items back: a `DONE` sent as the worker ends still lands.
+export const UNREPORTED_GRACE_MS = 5000
 export const DEFAULT_POLICY_PATH = 'worker/policy.json'
 export const PROJECT_POLICY_PATH = '.claude/fleet/worker-policy.json'
 // Command lines of the shell's parent and its ancestors, closest first.
@@ -155,6 +166,8 @@ export const LEAD_COMMAND_TOOL_SCHEMA = {
   required: ['args'],
 } as const
 export const WORKER_COMMAND_REFUSED = 'fleet workers do not run fleet commands'
+// What a worker's tool call answers when the guard itself failed before deciding.
+export const WORKER_GUARD_FAILED = 'fleet: the worker guard failed, so this call was refused. Try again, and report it to the team lead if it repeats.'
 
 // The store key of the labels the lead gave its workers, per lead session:
 // `{ [address name]: label }`, read by each worker for its own band.

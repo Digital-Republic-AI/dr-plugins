@@ -6,7 +6,10 @@ import { HELP_MODEL_NOTE, HELP_NATURAL_NOTE } from './constants'
 test('parseCommand reads every subcommand and reports usage errors', () => {
   expect(parseCommand('')).toEqual({ kind: 'open' })
   expect(parseCommand('spawn w1 --type react-specialist')).toEqual({ kind: 'spawn', names: ['w1'], agentType: 'react-specialist' })
-  expect(parseCommand('send w1 do the  thing')).toEqual({ kind: 'send', name: 'w1', text: 'do the thing' })
+  // The text of a message is kept as written, line breaks and indentation included.
+  expect(parseCommand('send w1 do the  thing')).toEqual({ kind: 'send', name: 'w1', text: 'do the  thing' })
+  expect(parseCommand('send w1 Fix this:\n  if (a) {\n    b()\n  }')).toEqual({ kind: 'send', name: 'w1', text: 'Fix this:\n  if (a) {\n    b()\n  }' })
+  expect(parseCommand('send w1')).toEqual({ kind: 'error', message: 'usage: /fleet send <name> <text>' })
   expect(parseCommand('stop w1')).toEqual({ kind: 'stop', name: 'w1' })
   expect(parseCommand('plan my-task')).toEqual({ kind: 'plan', task: 'my-task' })
   expect(parseCommand('plan')).toEqual({ kind: 'plan' })

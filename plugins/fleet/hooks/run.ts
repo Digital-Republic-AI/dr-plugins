@@ -1,6 +1,6 @@
 // A run of a task plan: which items each worker holds, which are running and
 // which are finished. Nothing here touches `$`.
-import type { RunState } from '../types'
+import type { RunState, Worker } from '../types'
 import { TASK_WORKER_PREFIX } from './constants'
 import type { PlanUnit } from './taskFile'
 
@@ -23,6 +23,17 @@ export function finishUnit(run: RunState, worker: string): RunState {
 
 export function startUnit(run: RunState, worker: string, tasks: readonly string[]): RunState {
   return { ...run, units: { ...run.units, [worker]: [...tasks] }, running: [...run.running, ...tasks] }
+}
+
+// The workers of the units still counted as running that ended at least
+// `graceMs` ago without reporting; a worker still in the queue has not started.
+// An ended worker's `lastSeenAt` is the time it ended.
+export function endedUnits(run: RunState, workers: readonly Worker[], queued: readonly string[], now: number, graceMs: number): string[] {
+  return Object.keys(run.units).filter(name => {
+    const isRunning = (run.units[name] ?? []).some(id => run.running.includes(id))
+    const worker = workers.find(w => w.name === name)
+    return isRunning && !queued.includes(name) && worker !== undefined && worker.isDone && now - worker.lastSeenAt >= graceMs
+  })
 }
 
 // A unit reserved under a queued worker's name follows the name it started with.

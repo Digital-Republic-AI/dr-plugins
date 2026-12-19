@@ -44,13 +44,15 @@ Before the first run of a session, check once:
   the reports in the conversation (to review what was done, to decide a BLOCKED), and off again
   when the noise is not worth it. A `BLOCKED` message always reaches you.
 - A `DONE <ids>` report marks the items `[x]` in the file, closes the worker and dispatches the
-  items that were waiting on them. The run ends with "run <name> complete" when nothing is
+  items that were waiting on them. Only a message that opens with `DONE` in capitals counts: a
+  worker that wrote "done" or "finished" has not reported, ask it to (`send <name> ...`). The run ends with "run <name> complete" when nothing is
   pending or in progress.
 - A worker shown `idle` without a report is waiting for you or finished without reporting:
   `send <name> <text>` to ask for its report, or `stop <name>` once you have what you need.
 - A worker `stale` (no sign of life for 10 minutes) or `failed`: `stop <name>`. Its items go
   back to `[ ]` and the current run does not retry them; `run <name>` again once the run ended
-  picks them up.
+  picks them up. A worker that ends by itself without a report gives its items back the same
+  way, a few seconds later. The run ends when its last worker reports, stops or ends.
 
 ## Unblock
 

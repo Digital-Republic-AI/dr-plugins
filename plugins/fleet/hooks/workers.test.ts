@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Worker } from '../types'
-import { DEFAULT_MAX_WORKERS, IDLE_NOTIFICATION, STALE_MS, displayName, findWorker, hasBackgroundWork, labelMap, markDone, renameWorker, markIdle, pruneEnded, queueNext, reduceMessage, reduceRoster, reduceSpawned, teammateEvent, uniqueName, visibleWorkers } from './workers'
+import { agentInfo } from './agentFixture'
+import { DEFAULT_MAX_WORKERS, IDLE_NOTIFICATION, STALE_MS, displayName, findWorker, hasBackgroundWork, labelMap, markDone, renameWorker, markIdle, pruneEnded, queueNext, reduceMessage, reduceRoster, reduceSpawned, senderOf, teammateEvent, uniqueName, visibleWorkers } from './workers'
 
 const worker = (name: string, extra: Partial<Worker> = {}): Worker => ({
   name,
@@ -29,9 +30,9 @@ test('a spawn adds a worker once and a later spawn with the same id only enriche
 test('the roster closes ended workers and marks a quiet running one stale', () => {
   const ws = [worker('w1'), worker('w2'), worker('w3', { lastSeenAt: 1_000_000 })]
   const roster = [
-    { id: 'id-w1', teammateId: 'w1@team', description: '', type: 'teammate', status: 'completed' as const },
-    { id: 'id-w2', teammateId: 'w2@team', description: '', type: 'teammate', status: 'running' as const },
-    { id: 'id-w3', teammateId: 'w3@team', description: '', type: 'teammate', status: 'running' as const, name: 'w3-renamed' },
+    agentInfo({ id: 'id-w1', teammateId: 'w1@team', status: 'completed' }),
+    agentInfo({ id: 'id-w2', teammateId: 'w2@team', status: 'running' }),
+    agentInfo({ id: 'id-w3', teammateId: 'w3@team', status: 'running', name: 'w3-renamed' }),
   ]
   const now = 1_000_000 + STALE_MS - 1
   const next = reduceRoster(ws, roster, now)
@@ -39,7 +40,7 @@ test('the roster closes ended workers and marks a quiet running one stale', () =
   expect(next[0]).toMatchObject({ status: 'completed', isDone: true, lastSeenAt: now })
   expect(next[1]).toMatchObject({ status: 'stale', isDone: false })
   expect(next[2]).toMatchObject({ status: 'running', name: 'w3-renamed' })
-  const provisional = reduceRoster([worker('w4', { agentId: 'w4', teammateId: undefined })], [{ id: 'real-4', name: 'w4', description: '', type: 'teammate', status: 'idle' as const }], 0)
+  const provisional = reduceRoster([worker('w4', { agentId: 'w4', teammateId: undefined })], [agentInfo({ id: 'real-4', name: 'w4', status: 'idle' })], 0)
   expect(provisional[0]).toMatchObject({ agentId: 'real-4', status: 'idle' })
 })
 
@@ -64,7 +65,7 @@ test('a worker marked done keeps the time it ended, and a roster that ends an al
   const done = markDone([worker('w1'), worker('w2')], 'w1', 50, 'killed')
   expect(done[0]).toMatchObject({ status: 'killed', isDone: true, lastSeenAt: 50 })
   expect(done[1]).toMatchObject({ status: 'running', isDone: false, lastSeenAt: 0 })
-  const again = reduceRoster(done, [{ id: 'id-w1', teammateId: 'w1@team', description: '', type: 'teammate', status: 'completed' as const }], 90)
+  const again = reduceRoster(done, [agentInfo({ id: 'id-w1', teammateId: 'w1@team', status: 'completed' })], 90)
   expect(again[0]).toMatchObject({ status: 'completed', isDone: true, lastSeenAt: 50 })
 })
 
@@ -102,7 +103,7 @@ test('an engine notice is told from a worker message by its JSON type', () => {
 })
 
 test('a worker has background work while one of its own subagents is pending, running or waiting', () => {
-  const agent = (status: 'pending' | 'running' | 'waiting' | 'idle' | 'completed', teammateId?: string) => ({ id: `a-${status}`, description: '', type: 'general-purpose', status, teammateId })
+  const agent = (status: 'pending' | 'running' | 'waiting' | 'idle' | 'completed', teammateId?: string) => agentInfo({ id: `a-${status}`, type: 'general-purpose', status, teammateId })
   expect(hasBackgroundWork([])).toBe(false)
   expect(hasBackgroundWork([agent('running')])).toBe(true)
   expect(hasBackgroundWork([agent('pending')])).toBe(true)
@@ -127,4 +128,22 @@ test('a rename labels a live worker, is found by either name, and refuses a take
   if (!('workers' in back)) throw new Error(back.error)
   expect(back.workers[0]).not.toHaveProperty('label')
   expect(labelMap(back.workers)).toEqual({})
+})
+
+test('a teammate the fleet did not start is adopted, and the fleet own spawn of it takes it back', () => {
+  const adopted = reduceSpawned([], { name: 'scout', agentId: 'a1', now: 1, isAdopted: true })
+  expect(adopted[0]?.isAdopted).toBe(true)
+  expect(reduceSpawned([], { name: 'w1', agentId: 'a2', now: 1 })[0]?.isAdopted).toBeUndefined()
+  // The roster showed the worker before the fleet recorded its own spawn.
+  expect(reduceSpawned(adopted, { name: 'scout', agentId: 'a1', now: 2 })[0]?.isAdopted).toBeUndefined()
+  expect(reduceSpawned(adopted, { name: 'scout', agentId: 'a1', now: 2, isAdopted: true })[0]?.isAdopted).toBe(true)
+})
+
+test('a message is traced to its worker by name or teammate id, and to nobody otherwise', () => {
+  const ws = [worker('w1', { label: 'docs' }), worker('w2')]
+  expect(senderOf(ws, 'w2')?.name).toBe('w2')
+  expect(senderOf(ws, 'w1@team')?.name).toBe('w1')
+  // A label is the person's word for a worker, not an address a teammate sends from.
+  expect(senderOf(ws, 'docs')).toBeUndefined()
+  expect(senderOf(ws, 'alice')).toBeUndefined()
 })

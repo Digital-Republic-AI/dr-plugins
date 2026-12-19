@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isTaskFile, parseTaskFile, readyUnits, setMark, taskFilePath, taskNameOf, withStatus } from './taskFile'
+import { haltReason, isTaskFile, isTaskName, parseTaskFile, readyUnits, setMark, taskFilePath, taskNameOf, withStatus } from './taskFile'
 
 const PLAN = `# Parser rewrite
 
@@ -59,7 +59,7 @@ test('readyUnits answers the pending items whose needs are settled, one unit eac
   expect(readyUnits(later, []).units.map(u => u.id)).toEqual(['T2'])
   // A cancelled need counts as settled; a completed plan is done once nothing runs.
   expect(readyUnits(parseTaskFile('- [-] A: a\n- [ ] B: b needs: A\n').items, []).units.map(u => u.id)).toEqual(['B'])
-  expect(readyUnits(parseTaskFile('- [x] A: a\n- [-] B: b\n').items, [])).toEqual({ units: [], done: true, waiting: [] })
+  expect(readyUnits(parseTaskFile('- [x] A: a\n- [-] B: b\n').items, [])).toEqual({ units: [], done: true, waiting: [], returned: [] })
   expect(readyUnits(parseTaskFile('- [x] A: a\n').items, ['A']).done).toBe(false)
 })
 
@@ -69,4 +69,25 @@ test('plan files live under .claude/fleet/tasks as <name>.md', () => {
   expect(isTaskFile('.md')).toBe(false)
   expect(isTaskFile('notes.txt')).toBe(false)
   expect(taskNameOf('my-task.md')).toBe('my-task')
+})
+
+test('a plan name is a file name, never a path', () => {
+  expect(isTaskName('my-task')).toBe(true)
+  expect(isTaskName('csv_export.v2')).toBe(true)
+  expect(isTaskName('../../../outside')).toBe(false)
+  expect(isTaskName('sub/plan')).toBe(false)
+  expect(isTaskName('a..b')).toBe(false)
+  expect(isTaskName('.hidden')).toBe(false)
+  expect(isTaskName('')).toBe(false)
+})
+
+test('an item a run already handed out is not ready again, and the run says why it stops', () => {
+  const items = parseTaskFile('- [ ] T1: parser\n- [ ] T2: tests needs: T1\n- [ ] T3: docs\n').items
+  const plan = readyUnits(items, [], ['T1'])
+  expect(plan.units.map(u => u.id)).toEqual(['T3'])
+  expect(plan.returned).toEqual(['T1'])
+  expect(plan.waiting).toEqual(['T2'])
+  expect(haltReason(plan)).toBe('T1 given back by a worker that stopped or ended without a report; T2 wait on items that are not done')
+  expect(haltReason({ units: [], done: false, waiting: ['T3'], returned: [] })).toBe('T3 wait on items that are not done')
+  expect(haltReason({ units: [], done: false, waiting: [], returned: [] })).toBe('no item is ready')
 })

@@ -20,7 +20,7 @@ Restart Claude Code after installing a plugin. Skills distributed on their own (
 | Name | Type | Version | In one line |
 |---|---|---|---|
 | [spek](plugins/spek/) | Plugin | 0.6.0 | Spec-driven development that starts from the code you already have |
-| [fleet](plugins/fleet/) | Plugin | 0.2.0 | A lead session that runs worker Claude Code teammates in split panes |
+| [fleet](plugins/fleet/) | Plugin | 0.3.0 | A lead session that runs worker Claude Code teammates in split panes |
 | [notes](plugins/notes/) | Plugin | 0.2.0 | Post-it notes from `/note <text>`, shown on a board in a side pane |
 | [c4-codebase](skills/c4-codebase/) | Skill | 1.0.0 | Architecture documentation and a C4 model reverse-engineered from a repository |
 | [tsc-report](skills/tsc-report/) | Skill | 1.0.0 | TypeScript type check with grouped reports and a recommended first action |
@@ -134,3 +134,4 @@ How the repository is organized and how to release a new version is in [CONTRIBU
 - Updated: 2026-12-07 - git-tidy updated to 1.1.0: space taken by each item and space freed by each removal
 - Updated: 2026-12-19 - notes updated to 0.1.2: notes no longer reach the model, clearer failures, board shared safely between sessions
 - Updated: 2026-12-19 - notes updated to 0.2.0: the notes show in one place, the pane or the chat
+- Updated: 2026-12-19 - fleet updated to 0.3.0: runs that always end, stricter worker reports and guard, pane changes

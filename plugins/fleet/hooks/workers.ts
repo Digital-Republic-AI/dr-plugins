@@ -100,12 +100,15 @@ export function uniqueName(base: string, workers: readonly Worker[]): string {
   return `${base}-${n}`
 }
 
-export type Spawned = { name: string; agentId: string; teammateId?: string; task?: WorkerTask; now: number }
+// `isAdopted`: a teammate the fleet did not start (the lead model's own, or one
+// found in the roster).
+export type Spawned = { name: string; agentId: string; teammateId?: string; task?: WorkerTask; now: number; isAdopted?: boolean }
 
 export function reduceSpawned(workers: readonly Worker[], s: Spawned): Worker[] {
   const existing = workers.find(w => w.agentId === s.agentId)
   if (existing) {
-    return workers.map(w => (w.agentId === s.agentId ? { ...w, teammateId: s.teammateId ?? w.teammateId, task: s.task ?? w.task } : w))
+    // A worker the roster showed before the fleet recorded its own spawn is the fleet's.
+    return workers.map(w => (w.agentId === s.agentId ? { ...w, teammateId: s.teammateId ?? w.teammateId, task: s.task ?? w.task, isAdopted: s.isAdopted ? w.isAdopted : undefined } : w))
   }
   const worker: Worker = {
     name: s.name,
@@ -116,6 +119,7 @@ export function reduceSpawned(workers: readonly Worker[], s: Spawned): Worker[] 
     startedAt: s.now,
     lastSeenAt: s.now,
     isDone: false,
+    isAdopted: s.isAdopted ? true : undefined,
   }
   return [...workers, worker]
 }
@@ -143,6 +147,11 @@ export function reduceRoster(workers: readonly Worker[], roster: readonly AgentI
 
 function isSender(worker: Worker, from: string): boolean {
   return worker.name === from || worker.teammateId === from
+}
+
+// The worker a teammate message came from; undefined for a teammate the fleet does not know.
+export function senderOf(workers: readonly Worker[], from: string): Worker | undefined {
+  return workers.find(w => isSender(w, from))
 }
 
 export function reduceMessage(workers: readonly Worker[], from: string, text: string, now: number): Worker[] {

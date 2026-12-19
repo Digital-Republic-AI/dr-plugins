@@ -20,7 +20,7 @@ Reinicie o Claude Code depois de instalar um plugin. Skills distribuídas sozinh
 | Nome | Tipo | Versão | Em uma linha |
 |---|---|---|---|
 | [spek](plugins/spek/) | Plugin | 0.6.0 | Desenvolvimento guiado por especificação que parte do código que já existe |
-| [fleet](plugins/fleet/) | Plugin | 0.2.0 | Uma sessão líder que coordena workers do Claude Code em painéis divididos |
+| [fleet](plugins/fleet/) | Plugin | 0.3.0 | Uma sessão líder que coordena workers do Claude Code em painéis divididos |
 | [notes](plugins/notes/) | Plugin | 0.2.0 | Post-its criados com `/note <texto>`, num quadro em painel lateral |
 | [c4-codebase](skills/c4-codebase/) | Skill | 1.0.0 | Documentação de arquitetura e modelo C4 extraídos de um repositório |
 | [tsc-report](skills/tsc-report/) | Skill | 1.0.0 | Checagem de tipos do TypeScript com relatórios agrupados e a primeira ação recomendada |
@@ -122,3 +122,4 @@ A organização do repositório e o processo de lançar uma versão nova estão 
 - Atualizado: 2026-12-07 - git-tidy atualizada para 1.1.0: espaço ocupado por cada item e espaço liberado em cada remoção
 - Atualizado: 2026-12-19 - notes atualizado para 0.1.2: as notas não chegam mais ao modelo, falhas mais claras, quadro compartilhado com segurança entre sessões
 - Atualizado: 2026-12-19 - notes atualizado para 0.2.0: as notas aparecem em um lugar só, no painel ou no chat
+- Atualizado: 2026-12-19 - fleet atualizado para 0.3.0: runs que sempre terminam, relatórios e guarda dos workers mais rígidos, mudanças no painel

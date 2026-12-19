@@ -1,5 +1,5 @@
 {
   "allowedMcpServers": [],
-  "deniedCommands": ["git stash", "git reset", "git clean", "git checkout --", "git restore"],
+  "deniedCommands": ["git stash", "git reset", "git clean", "git checkout --", "git checkout .", "git checkout -f", "git checkout --force", "git switch --discard-changes", "git switch -f", "git switch --force", "git restore"],
   "modelTiers": { "simple": "haiku", "standard": "sonnet", "complex": "opus" }
 }

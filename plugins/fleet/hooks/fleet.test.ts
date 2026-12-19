@@ -1,13 +1,14 @@
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
-import { WORKER_BACKGROUND_POLL_MS, WORKER_SHADE_LAST_STEP, WORKER_SHADE_RAMP, WORKER_SPINNER_MS } from './constants'
+import { agentInfo } from './agentFixture'
+import { POLL_MS, STORE_RECORD_TTL_MS, UNREPORTED_GRACE_MS, WORKER_BACKGROUND_POLL_MS, WORKER_SHADE_LAST_STEP, WORKER_SHADE_RAMP, WORKER_SPINNER_MS } from './constants'
 import { shadeOf } from './workerView'
 
 const PANE = 'fleet'
 const LEAD_SESSION = 'lead-session'
 
-type RosterRow = { id: string; teammateId?: string; name?: string; status: 'running' | 'idle' | 'completed'; description?: string; type?: string }
+type RosterRow = { id: string; teammateId?: string; name?: string; status: 'running' | 'idle' | 'completed' | 'failed'; description?: string; type?: string }
 
 type Harness = {
   roster?: RosterRow[]
@@ -24,7 +25,13 @@ type Harness = {
   classifyAnswer?: string | (() => string | undefined)
   registeredTools?: string[]
   deny?: string
+  // Every `$.ui.toast`, as it was shown.
+  toasts?: string[]
   store?: Record<string, unknown>
+  // A store the test keeps hold of, to read what the plugin left in it.
+  liveStore?: Record<string, unknown>
+  // One entry per roster read, as they happen.
+  rosterReads?: number[]
   // File contents by path suffix; any other path does not exist. A write
   // replaces the entry whose suffix the path ends with, or adds the path.
   files?: Record<string, string>
@@ -39,12 +46,27 @@ type Harness = {
   completed?: string[]
 }
 
+// Stands for the engine's store over an object the test holds.
+const liveStoreHooks = (on: On, entries: Record<string, unknown>) => {
+  on('store.get', (_$, e) => ({ value: entries[e.key] }))
+  on('store.set', (_$, e) => {
+    entries[e.key] = JSON.parse(JSON.stringify(e.value))
+    return { value: undefined }
+  })
+  on('store.delete', (_$, e) => {
+    delete entries[e.key]
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: Object.keys(entries) }))
+}
+
 // Every stub the plugin's hooks reach, registered before the first `$` call
 // (the kit refuses a stub registered later) and once per event.
 const engine = (on: On, h: Harness = {}) => {
   const clock = mock.clock(on)
   mock.env(on, h.env ?? { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' })
-  mock.store(on, h.store)
+  if (h.liveStore) liveStoreHooks(on, h.liveStore)
+  else mock.store(on, h.store)
   on('session.id', () => ({ value: LEAD_SESSION }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('tool.register', (_$, e) => {
@@ -77,10 +99,16 @@ const engine = (on: On, h: Harness = {}) => {
   })
   on('settings.read', () => ({ value: h.settings ?? { teammateMode: 'tmux' } }))
   on('ui.status', () => ({ value: undefined }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_$, e) => {
+    h.toasts?.push(e.text)
+    return { value: undefined }
+  })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.close', () => ({ value: undefined }))
-  on('agent.list', () => ({ value: (h.roster ?? []).map(r => ({ description: '', type: 'teammate', ...r })) }))
+  on('agent.list', () => {
+    h.rosterReads?.push(1)
+    return { value: (h.roster ?? []).map(agentInfo) }
+  })
   let n = 0
   on('agent.spawn', (_$, e) => {
     h.spawned?.push(e)
@@ -564,7 +592,7 @@ const transcriptSites = [
   { component: 'ToolProgress' as const, props: { tool_use_id: 't1', kind: 'background_hint' as const, hint: '(ctrl+b to run in background)' } },
 ]
 
-const band = { component: 'AbovePrompt' as const, props: { hasSurvey: false, isWorking: true, maxRows: 10, bodyColumns: 60, scroll: { offset: 0, bodyRows: 10 }, view: {} } }
+const band = { component: 'AbovePrompt' as const, props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 60, scroll: { offset: 0, bodyRows: 10 }, view: {} } }
 
 const drawBand = async ($: Engine, isWorking: boolean) => $.ui.mount({ plugin: 'fleet', surface: 'terminal', ...band, props: { ...band.props, isWorking } })
 
@@ -758,3 +786,212 @@ test('a session that is not a worker draws its transcript and the band as before
   expect(await ui.find({ text: /Read the plan/ })).toBeUndefined()
   await ui.unmount()
 })
+
+// ------------------------------------------------------------------ runs that end
+
+const pollOnce = async (clock: ReturnType<typeof engine>) => {
+  await clock.advance(POLL_MS + 100)
+  await clock.settle()
+}
+
+const paneLines = async ($: Engine) => {
+  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
+  const lines = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  await ui.unmount()
+  return lines
+}
+
+test('stopping one worker of a run does not hand its item out again, and the next run does', async ($, on) => {
+  const spawned: { name?: string }[] = []
+  const files = planFiles('- [ ] T1: parser\n- [ ] T2: docs')
+  const clock = engine(on, { files, spawned })
+  expect((await fleet($, 'run my-task')).text).toContain('2 item(s) dispatched to 2 worker(s)')
+  expect((await fleet($, 'stop task-T1')).text).toBe('task-T1 stopped.')
+  await pollOnce(clock)
+  await pollOnce(clock)
+  expect(spawned.map(s => s.name)).toEqual(['task-T1', 'task-T2'])
+  expect(lastPlan(files)).toBe('# My task\n\n- [ ] T1: parser\n- [~] T2: docs\n')
+  // The run ends when its last worker reports, and says what it left.
+  await $.session.receive(report('task-T2', 'DONE T2 docs written'))
+  expect(lastPlan(files)).toBe('# My task\n\n- [ ] T1: parser\n- [x] T2: docs\n')
+  expect((await paneLines($)).some(line => /run my-task stopped: T1 given back/.test(line))).toBe(true)
+  expect((await fleet($, 'run my-task')).text).toContain('1 item(s) dispatched to 1 worker(s)')
+  expect(spawned.map(s => s.name)).toEqual(['task-T1', 'task-T2', 'task-T1-2'])
+})
+
+test('stopping the only worker of a run ends the run, so another can start', async ($, on) => {
+  const files = twoItemPlan()
+  engine(on, { files })
+  await fleet($, 'run my-task')
+  expect((await fleet($, 'stop task-T1')).text).toBe('task-T1 stopped.')
+  expect((await paneLines($)).some(line => /run my-task stopped: T1 given back/.test(line))).toBe(true)
+  expect((await fleet($, 'run my-task')).text).toContain('1 item(s) dispatched to 1 worker(s)')
+})
+
+test('a worker that ends without a report gives its item back after the grace, and the run ends', async ($, on) => {
+  const roster: RosterRow[] = []
+  const files = twoItemPlan()
+  const clock = engine(on, { files, roster })
+  await fleet($, 'run my-task')
+  roster.push({ id: 'a1', teammateId: 'task-T1@team', name: 'task-T1', status: 'failed' })
+  await pollOnce(clock)
+  // Seen ended, and still within the grace: a DONE on its way would land.
+  expect(lastPlan(files)).toContain('- [~] T1: parser')
+  for (let waited = 0; waited <= UNREPORTED_GRACE_MS; waited += POLL_MS) await pollOnce(clock)
+  expect(lastPlan(files)).toContain('- [ ] T1: parser')
+  expect((await paneLines($)).some(line => /T1 given back: task-T1 ended without a report/.test(line))).toBe(true)
+  expect((await fleet($, 'run my-task')).text).toContain('1 item(s) dispatched to 1 worker(s)')
+})
+
+test('stopping a worker after its DONE leaves its item completed', async ($, on) => {
+  const stops: unknown[] = []
+  const files = twoItemPlan()
+  engine(on, { files, stops })
+  await fleet($, 'run my-task')
+  await $.session.receive(report('task-T1', 'DONE T1 parser written'))
+  expect((await fleet($, 'stop task-T1')).text).toBe('task-T1 had already ended.')
+  expect(stops).toEqual([])
+  expect(lastPlan(files)).toBe('# My task\n\n- [x] T1: parser\n- [~] T2: tests needs: T1\n')
+})
+
+test('a run of a plan that cannot be read starts nothing, whatever plan the pane shows', async ($, on) => {
+  const spawned: unknown[] = []
+  engine(on, { files: twoItemPlan(), spawned })
+  await fleet($, 'plan my-task')
+  expect((await fleet($, 'run my-tsak')).text).toContain('Could not read plan my-tsak')
+  expect(spawned).toEqual([])
+  expect((await fleet($, 'run my-task')).text).toContain('1 item(s) dispatched to 1 worker(s)')
+})
+
+test('a plan that can no longer be read stops the run once no worker holds an item', async ($, on) => {
+  const files = twoItemPlan()
+  engine(on, { files })
+  await fleet($, 'run my-task')
+  // The person breaks the file while T1 is at work: the same id twice.
+  files[PLAN_FILE] = `${lastPlan(files)}- [ ] T2: again\n`
+  await $.session.receive(report('task-T1', 'DONE T1 parser written'))
+  expect((await paneLines($)).some(line => /run my-task stopped: the plan cannot be read/.test(line))).toBe(true)
+  expect((await fleet($, 'run my-task')).text).toContain('Could not read plan my-task: T2 is listed twice')
+})
+
+test('a plan is named by its file, never by a path', async ($, on) => {
+  const written: { path: string; text: string }[] = []
+  const spawned: unknown[] = []
+  engine(on, { files: { 'outside.md': '# Outside\n\n- [ ] T1: not a plan of this project\n' }, written, spawned })
+  expect((await fleet($, 'plan ../../../outside')).text).toContain('is not a plan name')
+  expect((await fleet($, 'run ../../../outside')).text).toContain('is not a plan name')
+  expect(written).toEqual([])
+  expect(spawned).toEqual([])
+})
+
+test('a progress line that opens with "Done" closes nothing', async ($, on) => {
+  const spawned: { name?: string }[] = []
+  const files = twoItemPlan()
+  engine(on, { files, spawned })
+  await fleet($, 'run my-task')
+  await $.session.receive(report('task-T1', 'Done reading the plan, starting the parser now'))
+  expect(lastPlan(files)).toContain('- [~] T1: parser')
+  expect(spawned.map(s => s.name)).toEqual(['task-T1'])
+})
+
+// ------------------------------------------------------------------ whose messages the fleet keeps
+
+test('a teammate the fleet does not know keeps talking to the lead', async ($, on) => {
+  const received: string[] = []
+  engine(on, { received })
+  await startSession($)
+  expect(await $.session.receive(report('alice', 'Which database should I use?'))).toMatchObject({ text: 'Which database should I use?' })
+  expect(received).toEqual(['Which database should I use?'])
+})
+
+test('a teammate the lead started itself shows in the pane, and its messages reach the lead with relay off', async ($, on) => {
+  const received: string[] = []
+  engine(on, { received })
+  await $.agent.spawn({ prompt: 'look around', description: 'scout the repo', subagentType: 'teammate', name: 'scout', tool_use_id: 'tu1', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-5', background: true, fork: false, isTeammate: true })
+  expect(await $.session.receive(report('scout', 'The entry point is src/main.ts'))).toMatchObject({ text: 'The entry point is src/main.ts' })
+  expect(received).toEqual(['The entry point is src/main.ts'])
+  expect((await paneLines($)).some(line => /scout: The entry point/.test(line))).toBe(true)
+})
+
+test('inside a worker, a message from another worker goes on to it untouched', async ($, on) => {
+  const received: string[] = []
+  const rosterReads: number[] = []
+  const roster: RosterRow[] = [{ id: 'x2', teammateId: 'w2@team', name: 'w2', status: 'running' }]
+  engine(on, { ...recordedWorker, received, roster, rosterReads })
+  await startSession($)
+  // None of the lead's bookkeeping runs there: the roster is not taken in at the start.
+  expect(rosterReads).toEqual([])
+  expect(await $.session.receive(report('w2', 'the API changed, use /v2/export'))).toMatchObject({ text: 'the API changed, use /v2/export' })
+  expect(received).toEqual(['the API changed, use /v2/export'])
+})
+
+// ------------------------------------------------------------------ pane presses
+
+test('a pane button shows what its command answered', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, { env: {}, toasts })
+  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
+  await ui.press({ key: 'new' })
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain('Agent teams are off')
+  await ui.unmount()
+})
+
+test('stopping a worker from the pane takes two presses', async ($, on) => {
+  const stops: unknown[] = []
+  const toasts: string[] = []
+  engine(on, { stops, toasts })
+  await fleet($, 'spawn w1')
+  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
+  await ui.press({ key: 'pick-w1' })
+  expect((await ui.find({ type: 'Button', key: 'kill' }))?.props['label']).toBe('k:stop')
+  await ui.press({ key: 'kill' })
+  expect(stops).toEqual([])
+  expect((await ui.find({ type: 'Button', key: 'kill' }))?.props['label']).toBe('k:stop w1? press k again')
+  await ui.press({ key: 'kill' })
+  expect(stops).toEqual(['w1'])
+  expect(toasts).toContain('w1 stopped.')
+  expect((await ui.find({ type: 'Button', key: 'kill' }))?.props['label']).toBe('k:stop')
+  await ui.unmount()
+})
+
+test('picking another worker disarms the stop button', async ($, on) => {
+  const stops: unknown[] = []
+  engine(on, { stops })
+  await fleet($, 'spawn w1 w2')
+  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
+  await ui.press({ key: 'pick-w1' })
+  await ui.press({ key: 'kill' })
+  await ui.press({ key: 'pick-w2' })
+  await ui.press({ key: 'kill' })
+  expect(stops).toEqual([])
+  expect((await ui.find({ type: 'Button', key: 'kill' }))?.props['label']).toBe('k:stop w2? press k again')
+  await ui.unmount()
+})
+
+// ------------------------------------------------------------------ records in the store
+
+test('the record of a long-gone lead is dropped with its labels, and one without a time starts aging', async ($, on) => {
+  const liveStore: Record<string, unknown> = {
+    'workers:gone': { names: ['a'], updatedAt: 0 },
+    'labels:gone': { a: 'docs' },
+    'workers:recent': { names: ['b'], updatedAt: STORE_RECORD_TTL_MS },
+    'workers:legacy': ['c'],
+    'labels:orphan': { z: 'zed' },
+    relay: true,
+  }
+  const clock = engine(on, { liveStore })
+  await clock.advance(STORE_RECORD_TTL_MS + 1)
+  await startSession($)
+  expect(Object.keys(liveStore).sort()).toEqual(['relay', 'workers:legacy', 'workers:recent'])
+  expect(liveStore['workers:legacy']).toEqual({ names: ['c'], updatedAt: STORE_RECORD_TTL_MS + 1 })
+  // A spawn stamps the lead's own record.
+  await fleet($, 'spawn w1')
+  expect(liveStore[`workers:${LEAD_SESSION}`]).toEqual({ names: ['w1'], updatedAt: STORE_RECORD_TTL_MS + 1 })
+})
+
+test('a worker recorded with the time is guarded as one recorded by name alone', async ($, on) => {
+  engine(on, { files: workerFiles, ancestry: workerAncestry, store: { [`workers:${LEAD_SESSION}`]: { names: ['w1'], updatedAt: 5 } } })
+  expect((await $.tool.call({ tool: 'Bash', command: 'true & git stash' })).deny).toContain('git stash')
+})
+
