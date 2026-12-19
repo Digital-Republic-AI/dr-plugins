@@ -80,8 +80,8 @@
     },
     {
       "name": "notes",
-      "description": "Post-it notes in Claude Code: /note <text> pins a note to a board saved across sessions, shown as colored cards in a side pane with time, project and a delete button. /note lista and /note rm <n> list and delete from the chat.",
-      "version": "0.1.2",
+      "description": "Post-it notes in Claude Code: /note <text> pins a note to a board saved across sessions, shown as colored cards in a side pane with time, project and a delete button, or in the chat where no pane shows. /note rm <n> deletes from the chat.",
+      "version": "0.2.0",
       "author": {
         "name": "Thiago Montini",
         "email": "thiagomontini@gmail.com"

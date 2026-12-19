@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+### Changed
+
+- The notes show in one place. `/note lista` used to draw the cards in the chat even with the
+  board open beside it. It now opens the board, as `/note` does, and the chat gets the cards
+  only where no pane shows.
+- `/note ajuda` and the command's hint no longer list `lista`, which stays as another way to
+  type `/note`.
+- Cards: the note's text is drawn larger and its number, time and project smaller. The terminal
+  has one text size, so there the text is bold instead. A blank line sets the text apart from
+  those details, and the delete button shows `✕` in place of the word `apagar`.
+
 ## [0.1.2] - 2026-12-19
 
 ### Changed

@@ -21,6 +21,7 @@ const PANE = {
 
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 const SEEDED_VERSION = 1
+const OPENED = 'Quadro de post-its aberto.'
 
 const stored = (id: number, text: string, project = 'acme-shop'): Note => ({ id, text, createdAt: 0, color: 0, project })
 
@@ -85,7 +86,7 @@ test('parses the /note arguments', async () => {
   expect(parseNoteArgs('rm 3')).toEqual({ kind: 'remove', id: 3 })
   expect(parseNoteArgs('apagar #12')).toEqual({ kind: 'remove', id: 12 })
   expect(parseNoteArgs('rm o cache do build')).toEqual({ kind: 'add', text: 'rm o cache do build' })
-  expect(parseNoteArgs('lista')).toEqual({ kind: 'list' })
+  expect(parseNoteArgs('lista')).toEqual({ kind: 'open' })
   expect(parseNoteArgs('ajuda')).toEqual({ kind: 'help' })
 })
 
@@ -105,7 +106,7 @@ test('the next number is past every number ever given', () => {
 test('a failure line names what failed and is told apart from a list', () => {
   expect(failureText('add', 'disco cheio')).toBe('Não consegui salvar a nota: disco cheio')
   expect(failureText('remove', 'x')).toBe('Não consegui apagar a nota: x')
-  expect(failureText('list', 'x')).toBe('Não consegui ler as notas: x')
+  expect(failureText('open', 'x')).toBe('Não consegui ler as notas: x')
   expect(isFailureText(failureText('open', 'x'))).toBe(true)
   expect(isFailureText('#1 Não consegui falar com o fornecedor  (01/01 10:00)')).toBe(false)
   expect(isFailureText('Nenhuma nota ainda. Use /note <texto>.')).toBe(false)
@@ -150,15 +151,34 @@ test('notes from an earlier session load, and the pane button deletes one', asyn
   await ui.unmount()
 })
 
-test('/note rm and /note lista answer in the chat', async ($, on) => {
-  engine(on)
+test('/note rm answers in the chat', async ($, on) => {
+  const world = engine(on)
   await start($, 'terminal')
   await note($, 'Primeira')
   await note($, 'Segunda')
 
   expect((await note($, 'rm 1')).text).toBe('Nota #1 apagada.')
   expect((await note($, 'rm 9')).text).toBe('Não existe nota #9.')
-  expect((await note($, 'lista')).text).toMatch(/^#2 Segunda/)
+  expect((world.values.notes as Note[]).map(n => n.text)).toEqual(['Segunda'])
+})
+
+test('where the pane shows, the notes are drawn there and not in the chat', async ($, on) => {
+  engine(on, { notes: [stored(1, 'só no quadro')] })
+  await start($, 'terminal')
+
+  for (const args of ['', 'lista', 'list']) {
+    const text = (await note($, args)).text ?? ''
+    expect(text).toBe(OPENED)
+    for (const surface of SURFACES) {
+      const ui = await row($, surface, args, text)
+      expect(await ui.find({ type: 'Button', key: 'del-1' })).toBeUndefined()
+      expect(await ui.find({ type: 'Text', text: /só no quadro/ })).toBeUndefined()
+      await ui.unmount()
+    }
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /quadro/ }))?.text).toBe('só no quadro')
+  await ui.unmount()
 })
 
 test('where no pane is drawn, /note lists the notes in the chat', async ($, on) => {
@@ -222,21 +242,27 @@ test('the chat row of a failed /note lista keeps the failure line', async ($, on
   }
 })
 
-test('a note another session wrote shows in the list, the cards and the pane', async ($, on) => {
+test('a note another session wrote shows in the pane after /note', async ($, on) => {
   const world = engine(on, { notes: [stored(1, 'minha')] })
   await start($)
   world.otherSessionWrites('notes', [stored(1, 'minha'), stored(2, 'de outra sessão', 'outro-projeto')])
-
-  const text = (await note($, 'lista')).text ?? ''
-  expect(text).toMatch(/^#2 de outra sessão/)
-  const cards = await row($, 'mobile', 'lista', text)
-  expect((await cards.find({ type: 'Text', text: /notas/ }))?.text).toBe('2 notas')
-  await cards.unmount()
 
   await note($, '')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /outra sessão/ }))?.text).toBe('de outra sessão')
   await ui.unmount()
+})
+
+test('a note another session wrote shows in the chat cards where no pane shows', async ($, on) => {
+  const world = engine(on, { notes: [stored(1, 'minha')] }, false)
+  await start($, 'mobile')
+  world.otherSessionWrites('notes', [stored(1, 'minha'), stored(2, 'de outra sessão', 'outro-projeto')])
+
+  const text = (await note($, '')).text ?? ''
+  expect(text).toMatch(/^#2 de outra sessão/)
+  const cards = await row($, 'mobile', '', text)
+  expect((await cards.find({ type: 'Text', text: /notas/ }))?.text).toBe('2 notas')
+  await cards.unmount()
 })
 
 test('a write keeps the note another session added in between', async ($, on) => {
@@ -314,4 +340,30 @@ test('a failed write from the pane is said in a toast', async ($, on) => {
   expect(world.values.notes).toEqual([stored(1, 'fica')])
   expect((await ui.find({ type: 'Text', text: /fica/ }))?.text).toBe('fica')
   await ui.unmount()
+})
+
+test('a card draws the note larger than its details, a line apart, with a glyph to delete it', async ($, on) => {
+  engine(on, { notes: [stored(1, 'primeira'), stored(2, 'segunda')] })
+  await start($)
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const text = await ui.find({ type: 'Text', text: /^primeira$/ })
+    const details = await ui.find({ type: 'Text', text: /^#1 / })
+    const project = await ui.find({ type: 'Text', text: /^acme-shop$/ })
+    const remove = await ui.find({ type: 'Button', key: 'del-1' })
+    const boxes = await ui.findAll({ type: 'Box' })
+    const detailBoxes = boxes.filter(box => box.props.marginTop === 1)
+
+    // The terminal has one text size: there the note is heavier instead.
+    expect(text?.props.size).toBe(surface === 'terminal' ? undefined : 'heading')
+    expect(text?.props.weight).toBe(surface === 'terminal' ? 'semibold' : undefined)
+    expect(details?.props.size).toBe('footnote')
+    expect(project?.props.size).toBe('footnote')
+    expect(remove?.text).toBe('✕')
+    expect(remove?.props.label).toBe('apagar')
+    expect(detailBoxes).toHaveLength(2)
+    expect(detailBoxes[0]?.text).toMatch(/^#\d+ .*acme-shop$/)
+    await ui.unmount()
+  }
 })
